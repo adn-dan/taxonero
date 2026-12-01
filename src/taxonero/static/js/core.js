@@ -25,6 +25,9 @@ const subjectIcon = d => d.taxon ? groupOf(d.taxon).icon : ICON[d.box_label] || 
 let LANG = 'fr', MSG = {}, MSG_FR = {}, PLURAL = new Intl.PluralRules('fr');
 const PLURAL_FR = new Intl.PluralRules('fr');
 try { LANG = localStorage.getItem('names-lang') || (navigator.language || 'fr').slice(0, 2); } catch (e) {}
+// Right away, not only once the texts are fetched (loadLang): until then the page kept the lang="fr" of index.html,
+// and the browser could offer to translate it from French. loadLang sets it again on a change of language.
+document.documentElement.lang = LANG;
 const fmtN = n => Number(n).toLocaleString(LANG, { useGrouping: 'min2', maximumFractionDigits: 1 });
 const fmtPct = (x, d = 0) => Number(x).toLocaleString(LANG, { style: 'percent', maximumFractionDigits: d });
 // Probability from a model: below 0.5 % it reads "< 1 %" (a "0 %" would suggest certainty).
