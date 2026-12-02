@@ -6,6 +6,7 @@ domain (settings, review, species, identify), over a shared context (context.mak
 """
 
 import json
+import re
 import secrets
 import time
 from pathlib import Path
@@ -26,6 +27,7 @@ from .context import fail, make_context
 
 STATIC = Path(__file__).parent.parent / "static"
 SESSION_COOKIE = "taxonero_session"
+LANG_COOKIE = "taxonero_lang"   # language chosen in the interface (core.js setLang), so that the page is served in it
 LOCAL_HOSTS = {"127.0.0.1", "localhost", "[::1]"}
 # Files of the public identification page (Settings > General), served without a password while it is on: its script,
 # the style sheet, the texts, the fonts and the icons. Nothing of the dashboard itself.
@@ -42,6 +44,30 @@ SECURITY_HEADERS = {
     "X-Content-Type-Options": "nosniff",
     "Referrer-Policy": "same-origin",
 }
+
+
+def ui_langs() -> list[str]:
+    """Languages whose interface is translated (static/i18n catalogues); the others: species names only."""
+    return sorted(f.stem for f in (STATIC / "i18n").glob("*.json"))
+
+
+def page_lang(request: Request, default: str, chosen: bool = True) -> str:
+    """Language the page is displayed in, for <html lang> (screen readers, the browser's translation offer).
+    Same rule as the scripts: the choice made in the interface (cookie) if `chosen`, otherwise the browser's first
+    language; if the interface is not translated into it, the page's fallback language."""
+    langs = ui_langs()
+    pick = request.cookies.get(LANG_COOKIE) if chosen else None
+    if not pick:   # "de-CH,de;q=0.9,en;q=0.8": first one, primary subtag (navigator.language on the script side)
+        pick = re.split(r"[,;-]", request.headers.get("accept-language", ""), maxsplit=1)[0].strip().lower()
+    return pick if pick == default or pick in langs else default
+
+
+def html_page(request: Request, name: str, default: str, chosen: bool = True) -> HTMLResponse:
+    """index.html or public.html with the negotiated <html lang>. Always revalidated: otherwise the browser may keep an
+    old version of the interface, or the page of another language."""
+    page = (STATIC / name).read_text(encoding="utf-8")
+    page = re.sub(r'<html lang="[^"]*">', f'<html lang="{page_lang(request, default, chosen)}">', page, count=1)
+    return HTMLResponse(page, headers={"Cache-Control": "no-cache", "Vary": "Accept-Language, Cookie"})
 
 
 def create_app(s: Settings, worker: Worker | None = None, token: str | None = None, picker=None) -> FastAPI:
@@ -119,9 +145,8 @@ def create_app(s: Settings, worker: Worker | None = None, token: str | None = No
         return {"ok": True}
 
     @app.get("/", dependencies=[Depends(auth)])
-    def index():
-        # Always revalidate: otherwise the browser may keep an old version of the interface.
-        return FileResponse(STATIC / "index.html", headers={"Cache-Control": "no-cache"})
+    def index(request: Request):
+        return html_page(request, "index.html", "fr")
 
     def static_auth(path: str, request: Request, creds: HTTPBasicCredentials | None = Depends(c.security)) -> None:
         """Password, except for the few files of the public identification page while it is on."""
@@ -133,12 +158,12 @@ def create_app(s: Settings, worker: Worker | None = None, token: str | None = No
             auth(request, creds)
 
     @app.get("/identify")
-    def public_page():
+    def public_page(request: Request):
         """Public identification page (no password), only while the setting is on: one image in, what is recognised
         out. Its requests: /api/public/* (web/identify.py)."""
         if not c.public_on():
             raise HTTPException(404)
-        return FileResponse(STATIC / "public.html", headers={"Cache-Control": "no-cache"})
+        return html_page(request, "public.html", "en", chosen=False)   # public.js: the browser's language only
 
     @app.get("/static/{path:path}", dependencies=[Depends(static_auth)])
     def static(path: str):
@@ -211,8 +236,7 @@ def create_app(s: Settings, worker: Worker | None = None, token: str | None = No
             "names": {"lang": s.names_lang, "follow": s.names_follow_ui, "scientific": s.scientific_names,
                       "tagged": db.execute("SELECT count(DISTINCT asset_id) FROM written WHERE kind LIKE 'tag_asset%' "
                                            "OR kind LIKE 'description%'").fetchone()[0]},
-            # Languages whose interface is translated (static/i18n catalogues); the others: species names only.
-            "ui_langs": sorted(f.stem for f in (STATIC / "i18n").glob("*.json")),
+            "ui_langs": ui_langs(),
         }
 
     class PickIn(BaseModel):

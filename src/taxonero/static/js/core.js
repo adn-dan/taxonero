@@ -24,7 +24,11 @@ const subjectIcon = d => d.taxon ? groupOf(d.taxon).icon : ICON[d.box_label] || 
    Dates, numbers and percentages: Intl, in the chosen language. */
 let LANG = 'fr', MSG = {}, MSG_FR = {}, PLURAL = new Intl.PluralRules('fr');
 const PLURAL_FR = new Intl.PluralRules('fr');
-try { LANG = localStorage.getItem('names-lang') || (navigator.language || 'fr').slice(0, 2); } catch (e) {}
+try { LANG = localStorage.getItem('names-lang') || (navigator.language || 'fr').slice(0, 2).toLowerCase(); } catch (e) {}
+// The chosen language also goes into a cookie: the server then serves the page with the right <html lang> (web/app.py
+// page_lang). Rewritten at each load: choices saved before the cookie existed, and a renewed expiry.
+const saveLangCookie = l => { document.cookie = `taxonero_lang=${encodeURIComponent(l)}; max-age=31536000; SameSite=Lax`; };
+try { if (localStorage.getItem('names-lang')) saveLangCookie(LANG); } catch (e) {}
 const fmtN = n => Number(n).toLocaleString(LANG, { useGrouping: 'min2', maximumFractionDigits: 1 });
 const fmtPct = (x, d = 0) => Number(x).toLocaleString(LANG, { style: 'percent', maximumFractionDigits: d });
 // Probability from a model: below 0.5 % it reads "< 1 %" (a "0 %" would suggest certainty).
@@ -56,7 +60,8 @@ async function loadLang(l) {
   if (!Object.keys(MSG_FR).length) MSG_FR = await get('fr');
   MSG = l === 'fr' ? MSG_FR : await get(l);
   LANG = l; PLURAL = new Intl.PluralRules(l);
-  document.documentElement.lang = l;
+  // Language actually displayed: French when the interface is not translated (species names only in that language).
+  document.documentElement.lang = l === 'fr' || Object.keys(MSG).length ? l : 'fr';
   applyStatic();
   $('#b-export').href = `/api/export.csv?lang=${encodeURIComponent(l)}`;   // common names in the chosen language
 }
@@ -127,6 +132,7 @@ async function loadStatus() {
 /* Language change: interface, species names and articles; the current page is redrawn. */
 async function setLang(l) {
   try { localStorage.setItem('names-lang', l); } catch (err) {}
+  saveLangCookie(l);
   await loadLang(l);
   const n = STATE.status?.names;   // names written following the interface: they change with it (asked if already written)
   // Rewrite refused: the names stop following, so that the setting shown says what is written.

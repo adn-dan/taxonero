@@ -1096,3 +1096,29 @@ def test_viewer_sex_and_stage_shown_and_set_by_hand(page, dev_app):
     said = page.locator(".sexline .said").first.inner_text()
     assert state() == "" and "♀" in said and "79" in said and "♀" not in page.inner_text("#labels .vlbl.sel")
     assert not page.errors, page.errors
+
+
+def test_html_lang_follows_the_interface(browser, base_url):
+    """<html lang> is the language displayed from the first byte (browser translation offer, screen readers):
+    the browser's, then the one chosen in the interface, kept across a reload; a language with species names
+    but no translated interface announces French, the language displayed."""
+    ctx = browser.new_context(locale="en-US", bypass_csp=True)
+    pg = ctx.new_page()
+    served = []
+    pg.on("response", lambda r: served.append(r.text()) if r.url == base_url else None)
+    pg.goto(base_url)
+    pg.wait_for_selector("#syncline, #server", state="attached")
+    assert '<html lang="en">' in served[-1]
+    assert pg.evaluate("document.documentElement.lang") == "en"
+    pg.evaluate("saveNames({ names_follow_ui: false })")       # the names written to the photos stay out of it
+    pg.evaluate("setLang('de')")                                # awaited: texts loaded, cookie written
+    assert pg.evaluate("document.documentElement.lang") == "de"
+    pg.reload()
+    pg.wait_for_selector("#syncline, #server", state="attached")
+    assert '<html lang="de">' in served[-1]                     # the choice, sent by cookie
+    pg.evaluate("setLang('br')")                                # species names only in Breton
+    assert pg.evaluate("[LANG, document.documentElement.lang]") == ["br", "fr"]
+    pg.reload()
+    pg.wait_for_selector("#syncline, #server", state="attached")
+    assert '<html lang="fr">' in served[-1]
+    ctx.close()

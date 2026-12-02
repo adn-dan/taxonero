@@ -3765,3 +3765,40 @@ def test_source_down_during_a_cycle_is_one_line(tmp_path, monkeypatch, caplog):
     lines = [r for r in caplog.records if r.name == "taxonero.worker"]
     assert "retried at the next cycle: RemoteProtocolError" in lines[0].getMessage() and lines[0].exc_info is None
     assert lines[1].getMessage() == "cycle failed" and lines[1].exc_info               # a bug: traceback kept
+
+
+
+def test_page_served_in_the_language_displayed():
+    """<html lang> of the dashboard and of the public page: the interface's language, not a fixed French or English
+    (otherwise the browser offers to translate from it and screen readers read in it)."""
+    import re
+    from fastapi import FastAPI, Request
+    from fastapi.testclient import TestClient
+    from taxonero.web.app import LANG_COOKIE, html_page
+
+    app = FastAPI()
+
+    @app.get("/")
+    def index(request: Request):
+        return html_page(request, "index.html", "fr")
+
+    @app.get("/identify")
+    def public(request: Request):
+        return html_page(request, "public.html", "en", chosen=False)
+
+    def lang(path, accept=None, cookie=None):
+        c = TestClient(app, cookies={LANG_COOKIE: cookie} if cookie else None)
+        r = c.get(path, headers={"Accept-Language": accept} if accept else {})
+        assert r.headers["cache-control"] == "no-cache" and "Accept-Language" in r.headers["vary"]
+        return re.search(r'<html lang="([^"]*)">', r.text)[1]
+
+    assert lang("/", "en-US,en;q=0.9,fr;q=0.8") == "en"
+    assert lang("/", "DE-ch") == "de"
+    assert lang("/", "ko,en;q=0.9") == "fr"        # first language only, as navigator.language: untranslated, French
+    assert lang("/") == "fr"
+    assert lang("/", "en", cookie="ja") == "ja"     # the choice made in the interface wins
+    assert lang("/", "en", cookie="ko") == "fr"     # chosen for the species names only: the interface stays French
+    assert lang("/", "en", cookie='x"><script>') == "fr"
+    assert lang("/identify", "es-ES") == "es"
+    assert lang("/identify", "ko") == "en"
+    assert lang("/identify", "fr", cookie="ja") == "fr"   # public page: the browser's language only (public.js)
