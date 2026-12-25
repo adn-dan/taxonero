@@ -336,11 +336,13 @@ def register(app, c) -> None:
         db.commit()
         return asset_json(asset_id)
 
+    reanalyze_lock = threading.Lock()   # one after the other: Worker.reanalyze refuses to wait long for its turn
+
     @app.post("/api/assets/{asset_id}/reanalyze", dependencies=[Depends(auth)])
     def reanalyze(asset_id: str):
         """Analyse the photo again right away. As in bulk: reviewed or drawn detections are kept."""
         try:
-            with lock:
+            with reanalyze_lock:
                 w.reanalyze(asset_id)
         except KeyError:
             raise HTTPException(404)
@@ -395,8 +397,7 @@ def register(app, c) -> None:
     def _enrich_names(items: list[tuple[int, str]]) -> None:
         for key, name in items:
             try:
-                with lock:
-                    ensure_taxon(key, name)
+                ensure_taxon(key, name)
             except Exception as e:
                 log.info("name of taxon %s not fetched: %s", key, e)
             finally:

@@ -3,6 +3,7 @@ for plants, fungi and small animals), classification (BioCLIP 2), geographic
 reweighting (GBIF), hierarchical decision and cleanup of overlapping detections.
 """
 
+import contextlib
 import io
 import json
 import time
@@ -670,6 +671,7 @@ class Analyzer:
         self.max_boxes, self.full_image_fallback = max_boxes, full_image_fallback
         self.drop: Callable[[Candidate], bool] | None = None   # excluded candidates (settings)
         self.tolerant = False   # GBIF down: decide anyway (Identify page), see rerank
+        self.models_lock = contextlib.nullcontext()   # held while the models run, not during the GBIF requests (dashboard)
         self.timings: dict[str, list] = {}   # stage -> [seconds, photos]
 
     def analyze(self, data: bytes | Image.Image, lat: float | None = None, lon: float | None = None,
@@ -685,7 +687,9 @@ class Analyzer:
         """Several photos (data, lat, lon, original): detection photo by photo, then all the crops
         identified in a single BioCLIP pass (much faster on GPU), then decision photo by photo.
         Same results as photo by photo: BioCLIP processes each image independently."""
-        return self.decide_many(self.infer_many(items, fallback, groups), groups)
+        with self.models_lock:
+            inferred = self.infer_many(items, fallback, groups)
+        return self.decide_many(inferred, groups)
 
     def infer_many(self, items: list[tuple], fallback: bool | None = None,
                    groups: frozenset[str] = ALL_GROUPS) -> list[tuple]:

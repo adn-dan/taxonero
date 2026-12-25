@@ -70,7 +70,7 @@ def make_context(s: Settings, w: Worker, desktop: bool) -> SimpleNamespace:
     # Taxonomy specific to the web (its database is thread-local), separate from the worker's.
     tx = Taxonomy(db, langs=s.langs, user_agent=s.user_agent, backbone=s.backbone_path if s.gbif_local else None, fail_fast=True)
     drop = candidate_filter(s, tx)
-    lock = threading.Lock()
+    lock = threading.Lock()        # models, one request at a time; never held during a network request
     range_lock = threading.Lock()  # one range map at a time: avoids running the 16 requests twice
     security = HTTPBasic(auto_error=False)
     # URL of the "open in Immich" links: may change when the connection is set from the dashboard.
@@ -182,7 +182,7 @@ def make_context(s: Settings, w: Worker, desktop: bool) -> SimpleNamespace:
     def analyzer():
         """Worker analyser (shared models) whose decision (GBIF, candidate filter) goes through the web database."""
         a = copy.copy(w.analyzer)
-        a.taxonomy, a.drop, a.tolerant = tx, drop, True
+        a.taxonomy, a.drop, a.tolerant, a.models_lock = tx, drop, True, lock
         return a
 
     def original(asset_id: str) -> bytes | None:

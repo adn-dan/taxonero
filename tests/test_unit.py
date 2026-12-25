@@ -4491,3 +4491,53 @@ def test_a_few_deleted_photos_are_still_hidden(tmp_path):
     for f in (ph / "nas").iterdir():
         f.unlink()
     assert w.reconcile(force=True) == {"missing": 5, "back": 0}
+
+
+@pytest.mark.parametrize("first", ["taxon", "names", "higher", "identify"])
+def test_gbif_request_does_not_hold_back_identification(tmp_path, monkeypatch, first):
+    """GBIF slow for one request: the others are not kept waiting behind the lock of the models."""
+    import threading
+    from taxonero import store
+    from taxonero.pipeline import Analyzer, Candidate
+    from taxonero.taxonomy import Taxonomy
+    s, w = _local_worker(tmp_path)
+
+    class Classifier:
+        def classify(self, images):
+            name = "Slow slow" if images[0].width == 81 else "Fast fast"
+            return [[Candidate(name, 0.9, {"kingdom": "Animalia"}, None, name)] for _ in images]
+    w._analyzer = Analyzer(None, Classifier(), None)
+    asked, go = threading.Event(), threading.Event()
+
+    def match(self, name, *a, **k):
+        if name.startswith("Slow"):
+            asked.set()
+            go.wait(20)
+        return None
+    monkeypatch.setattr(Taxonomy, "match", match)
+    monkeypatch.setattr(Taxonomy, "prefetch_candidates", lambda *a, **k: None)
+    store.save_taxon(w.db, 5, json.dumps({"scientific_name": "Vulpes vulpes", "rank": "species", "lineage": {"genus": "Slow", "kingdom": "Animalia"}}))
+    aid = w.db.execute("SELECT asset_id FROM asset").fetchone()
+    if aid is None:
+        w.scan()
+        aid = w.db.execute("SELECT asset_id FROM asset").fetchone()
+    w.db.execute("INSERT INTO detection (asset_id, x, y, w, h, source, status, taxon_key, taxon_rank, candidates, created_at) "
+                 "VALUES (?, 0, 0, 1, 1, 'manual', 'confirmed', 5, 'species', '[]', 1)", (aid[0],))
+    w.db.commit()
+    done = threading.Event()
+    with _web(s, w) as web:
+        call = {"taxon": lambda: web.get("/api/taxon/1?name=Slow slow"),
+                "names": lambda: web.post("/api/names", json=[{"key": 1, "name": "Slow slow"}]),
+                "higher": lambda: web.get("/api/higher/genus/Slow"),
+                "identify": lambda: web.post("/api/identify", content=_image((81, 60), "PNG"))}[first]
+        a = threading.Thread(target=call)
+        a.start()
+        try:
+            assert asked.wait(10)
+            b = threading.Thread(target=lambda: (web.post("/api/identify", content=_image((80, 60), "PNG")), done.set()))
+            b.start()
+            assert done.wait(5), "identification kept waiting by a GBIF request"
+        finally:
+            go.set()
+            a.join()
+            b.join()

@@ -50,7 +50,7 @@ def check_pixels(data: bytes) -> None:
 
 
 def register(app, c) -> None:
-    w, db, auth, lock, taxon, ensure_taxon, analyzer = c.w, c.db, c.auth, c.lock, c.taxon, c.ensure_taxon, c.analyzer
+    w, db, auth, taxon, ensure_taxon, analyzer = c.w, c.db, c.auth, c.taxon, c.ensure_taxon, c.analyzer
 
     IDENTIFY_MAX_BYTES = 60 * 2 ** 20
 
@@ -63,8 +63,7 @@ def register(app, c) -> None:
         lat, lon = exif_latlon(data)
         if lat is None and place:   # a GPS from the photo is never replaced
             lat, lon = place
-        with lock:
-            results = analyzer().analyze(image, lat, lon)
+        results = analyzer().analyze(image, lat, lon)   # locks the models itself
         out = []
         for a in results:
             d = a.decision

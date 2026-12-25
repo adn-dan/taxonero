@@ -22,16 +22,15 @@ GBIF_BACKBONE = "d7dddbf4-2cf0-4f39-9b2a-bb099caae36c"
 
 
 def register(app, c) -> None:
-    s, db, tx, auth, lock = c.s, c.db, c.tx, c.auth, c.lock
+    s, db, tx, auth = c.s, c.db, c.tx, c.auth
     taxon, ensure_taxon, asset_json = c.taxon, c.ensure_taxon, c.asset_json
     range_lock, source_link = c.range_lock, c.source_link
 
     @app.get("/api/taxon/{key}", dependencies=[Depends(auth)])
     def taxon_card(key: int, name: str = ""):
         """Record of a taxon (names, links), fetched if needed: comparison card of a candidate."""
-        with lock:
-            if not ensure_taxon(key, name or None):
-                raise HTTPException(404)
+        if not ensure_taxon(key, name or None):
+            raise HTTPException(404)
         return taxon(key)
 
     @app.get("/api/wiki/{key}", dependencies=[Depends(auth)])
@@ -43,9 +42,8 @@ def register(app, c) -> None:
         if tx.articles_stale(t):   # record from before the synonym search, not yet picked up in the background
             try:
                 t = tx.refresh_articles({**t, "gbif_key": key})
-                with lock:
-                    store.save_taxon(db, key, json.dumps(t, ensure_ascii=False))
-                    db.commit()
+                store.save_taxon(db, key, json.dumps(t, ensure_ascii=False))
+                db.commit()
             except Exception:
                 log.debug("articles unavailable for %s", key, exc_info=True)
         if src == "wikispecies":
@@ -230,8 +228,7 @@ def register(app, c) -> None:
         known = next((r["gbif_key"] for r in db.execute("SELECT gbif_key, data FROM taxon")
                       if json.loads(r["data"]).get("scientific_name") == name), None)
         kingdom = (members[0]["taxon"].get("lineage") or {}).get("kingdom")
-        with lock:
-            key = known or ensure_taxon(None, name, kingdom)
+        key = known or ensure_taxon(None, name, kingdom)
         keys = [x["taxon_key"] for x in members]
         points = [dict(r) for r in db.execute(
             "SELECT DISTINCT a.asset_id, a.lat, a.lon, a.city, a.country FROM detection d JOIN asset a ON a.asset_id = d.asset_id "
@@ -270,9 +267,8 @@ def register(app, c) -> None:
                 rk, kingdom = where.get(name, (None, None))
                 t = tx.match(name, kingdom=kingdom, rank=rk)
                 if t:
-                    with lock:
-                        store.save_taxon(db, t.gbif_key, to_json(t))
-                        db.commit()
+                    store.save_taxon(db, t.gbif_key, to_json(t))
+                    db.commit()
             except Exception as e:
                 log.info("record of %s not fetched: %s", name, e)
             finally:
