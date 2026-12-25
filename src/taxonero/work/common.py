@@ -1,0 +1,18 @@
+"""What the parts of the Worker share: exceptions, constants, logger."""
+
+import logging
+
+log = logging.getLogger("taxonero.worker")   # one name for the whole loop
+
+
+class Unavailable(RuntimeError):
+    """Network service temporarily unavailable during analysis (Immich, GBIF)."""
+
+
+class Busy(RuntimeError):
+    """A cycle is still running despite the stop request: the setting asked for from the dashboard is not applied."""
+
+
+class Interrupted(BaseException):
+    """Cycle stopped at a safe point to apply a dashboard setting (Worker._idle). BaseException, like
+    KeyboardInterrupt: the "except Exception" blocks that protect a photo or a request do not stop it."""

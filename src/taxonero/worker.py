@@ -4,15 +4,13 @@ Auto-confirmation rules: autoconfirm.py; detections already in the database awai
 import hashlib
 import io
 import json
-import logging
-import os
 import queue
 import sqlite3
 import sys
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import closing, contextmanager
+from contextlib import contextmanager
 from dataclasses import asdict
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -30,27 +28,14 @@ from .sync import WRITE_GAP, Syncer, SyncStats
 from .taxonomy import HIGHER, NAMES_VERSION, TAXON_VERSION, Taxonomy, from_service, is_outage, tidy_names, to_json
 from .autoconfirm import audit_pick, auto_threshold, blocked_groups, should_auto_confirm
 from .curation import EXCLUDED, cand_json, candidate_filter, drop_unwanted, prune_pending
-
-log = logging.getLogger(__name__)
+from .work.common import Busy, Interrupted, Unavailable, log   # noqa: F401  (also imported from here)
+from .work.backup import BackupPart
 
 ANALYZER_ID = "mdv6-apa-rtdetr-e+owlv2-base+bioclip-2"
 # Candidates whose common names are fetched during analysis (shown in the review card).
 CANDIDATE_NAMES = 5
 # "Whole image" fallback (no animal detected): kept only above this threshold.
 FALLBACK_MIN_CONF = 0.6
-
-
-class Unavailable(RuntimeError):
-    """Network service temporarily unavailable during analysis (Immich, GBIF)."""
-
-
-class Busy(RuntimeError):
-    """A cycle is still running despite the stop request: the setting asked for from the dashboard is not applied."""
-
-
-class Interrupted(BaseException):
-    """Cycle stopped at a safe point to apply a dashboard setting (Worker._idle). BaseException, like
-    KeyboardInterrupt: the "except Exception" blocks that protect a photo or a request do not stop it."""
 
 
 # Photo kept in the analysis queue (SQL condition on asset; parameters: Settings.skip_args, i.e.
@@ -239,7 +224,7 @@ def _close_later(close) -> None:
     t.start()
 
 
-class Worker:
+class Worker(BackupPart):
     def __init__(self, s: Settings, analyzer: Analyzer | None = None):
         self.s = s
         self.db = store.connect(s.db_path)
@@ -333,72 +318,6 @@ class Worker:
         n = ranges.migrate_legacy(self.db)
         if n:
             log.info("%d range map(s) in an old format deleted, downloaded again later", n)
-
-    def backup(self, force: bool = False) -> Path | None:
-        """Copy of today's database in DATA_DIR/backups (one per day, the BACKUP_KEEP most recent kept).
-        Consistent copy even during analysis (VACUUM INTO), stripped of the network caches that can be downloaded
-        again: GBIF/Wikidata responses and range maps. Without the Immich API key either (to be entered again in the
-        dashboard after a restore). Restore: stop the service, copy the chosen file over
-        DATA_DIR/taxonero.sqlite, restart."""
-        keep = self.s.backup_keep
-        today = datetime.now().strftime("%Y-%m-%d")
-        if keep <= 0 or (not force and store.get_state(self.db, "last_backup") == today):
-            return None
-        folder = self.s.data_dir / "backups"
-        folder.mkdir(mode=0o700, parents=True, exist_ok=True)
-        self._private_backups()
-        dest, tmp = folder / f"taxonero-{today}.sqlite", folder / f".taxonero-{today}.tmp"
-        try:
-            self._write_backup(tmp)
-            tmp.replace(dest)
-        finally:
-            tmp.unlink(missing_ok=True)
-        for old in sorted(folder.glob("taxonero-*.sqlite"))[:-keep]:
-            old.unlink()
-        store.set_state(self.db, "last_backup", today)
-        log.info("backup: %s (%d KB)", dest.name, dest.stat().st_size // 1024)
-        return dest
-
-    def _private_backups(self) -> None:
-        """Backups readable by their owner only, those of earlier versions included; temporary files of a backup cut
-        short deleted (they hold the API keys). A folder that belongs to someone else is left as it is."""
-        folder = self.s.data_dir / "backups"
-        if not folder.is_dir():
-            return
-        for f, fix in [*((f, Path.unlink) for f in folder.glob(".taxonero-*.tmp*")), (folder, lambda p: p.chmod(0o700)),
-                       *((f, lambda p: p.chmod(0o600)) for f in folder.glob("taxonero-*.sqlite"))]:
-            try:
-                fix(f)
-            except OSError as e:
-                log.warning("backups readable by others, permissions not changed: %s", e)
-
-    def _write_backup(self, tmp: Path) -> None:
-        """Copy of the database in tmp, without the API keys nor the caches."""
-        os.close(os.open(tmp, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))   # before SQLite, which would follow the umask
-        self.db.commit()
-        self.db.execute("VACUUM INTO ?", (str(tmp),))
-        with closing(sqlite3.connect(tmp)) as copy:
-            for table in ("http_cache", "taxon_range"):
-                if copy.execute("SELECT 1 FROM sqlite_master WHERE name = ?", (table,)).fetchone():
-                    copy.execute(f"DELETE FROM {table}")
-            copy.execute("DELETE FROM state WHERE key = 'immich'")   # the API key does not travel with backups
-            # Nor those of the added Immich accounts: kept without their key, to be entered again (Settings > Other sources).
-            row = copy.execute("SELECT value FROM state WHERE key = 'sources'").fetchone()
-            specs = json.loads(row[0] or "[]") if row else []
-            if any(x.get("key") for x in specs):
-                copy.execute("UPDATE state SET value = ? WHERE key = 'sources'",
-                             (json.dumps([{**x, "key": ""} if x.get("key") else x for x in specs]),))
-            copy.execute("DELETE FROM inferred")   # AI results waiting for the check: made again after a restore
-            copy.commit()
-            copy.execute("VACUUM")
-
-    def _checkpoint(self) -> None:
-        """Safe stopping point of the cycle (nothing half written): Interrupted if a setting is waiting (_idle). Reaching a
-        stopping point proves the cycle is progressing: /healthz counts it as activity (long synchronisation,
-        daily check), without which the container would turn "unhealthy" in the middle of the work."""
-        self.last_activity = time.time()
-        if self._stop.is_set():
-            raise Interrupted()
 
     def _step(self, step: str, total: int = 0) -> None:
         """Current stage, as a code (check, scan, reconcile, models, analyze, prune, sync, prefetch): the dashboard

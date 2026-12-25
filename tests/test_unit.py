@@ -1836,7 +1836,7 @@ def test_cycle_continues_after_a_failed_step(tmp_path):
 
 def test_settings_unchanged_when_source_unreachable(tmp_path, monkeypatch):
     import httpx
-    from taxonero import store, worker as worker_mod
+    from taxonero import store
     s, w = _local_worker(tmp_path, immich_url="http://127.0.0.1:9", immich_api_key="k")
     client = w.client
     w.env_source = False
@@ -1848,7 +1848,7 @@ def test_settings_unchanged_when_source_unreachable(tmp_path, monkeypatch):
         def close(self):
             self.closed = True
     down = Down()
-    monkeypatch.setattr(worker_mod, "make_source", lambda _: down)
+    monkeypatch.setattr("taxonero.worker.make_source", lambda _: down)
     r = _web(s, w).put("/api/source", json={"source": "immich"})
     assert r.status_code == 502 and r.json()["detail"]["code"] == "source_unreachable"
     assert s.source == "local" and w.client is client and down.closed and not store.get_state(w.db, "source")
@@ -4123,11 +4123,11 @@ def test_backups_are_private_from_the_start(tmp_path, monkeypatch):
             if str(path).endswith(".tmp"):
                 seen.append(mode(path))
             return real(path, *a, **k)
-        monkeypatch.setattr("taxonero.worker.sqlite3.connect", connect)
+        monkeypatch.setattr("taxonero.work.backup.sqlite3.connect", connect)
         dest = w.backup(force=True)
         assert seen == ["0o600"] and mode(dest) == "0o600"
         # Failure halfway: nothing left behind.
-        monkeypatch.setattr("taxonero.worker.sqlite3.connect", lambda *a, **k: (_ for _ in ()).throw(OSError("disk full")))
+        monkeypatch.setattr("taxonero.work.backup.sqlite3.connect", lambda *a, **k: (_ for _ in ()).throw(OSError("disk full")))
         with pytest.raises(OSError):
             w.backup(force=True)
         assert sorted(p.name for p in folder.iterdir()) == [old.name, dest.name]
