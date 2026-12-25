@@ -628,6 +628,7 @@ def test_compare_browses_the_series(page, monkeypatch, dev_app):
     assert i >= 0
     page.evaluate(f"openViewer(P.assets, {i})")
     page.wait_for_selector("#viewer.on .cand")
+    page.wait_for_function("!$('#photo').src.includes('size=thumbnail') && $('#photo').complete && $('#photo').naturalWidth")   # crop of the preview
     page.click(".cand >> nth=0")
     page.wait_for_selector("#cmp-sn")
     assert page.inner_text("#cmp-sn") == "1/2"
