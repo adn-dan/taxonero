@@ -416,6 +416,11 @@ and `photo.jpg.xmp` for the rest. Formats: JPEG, PNG, WebP, TIFF, HEIC and RAW (
 videos and no face recognition (`SKIP_PEOPLE` has no effect). The folder must be writable by the container
 user; with `DRY_RUN=true`, nothing is written.
 
+A RAW taken with the camera turned is shown and analyzed upright. Version 0.5.6 and earlier analyzed some of them
+lying down: their thumbnails are made again on their own, but not their analysis. The photos concerned are listed in
+**Settings > Logs**; select them on the Photos page, then **More > Re-analyse** (reviewed detections stay, but
+boxes drawn or confirmed on the lying image have to be redrawn).
+
 Keywords already in the XMP file when a tag is first set are yours: they stay when the tag is removed. For the tags
 set by version 0.5.6 and earlier, this was not recorded: a keyword of yours identical to the last level of such a tag
 (`Parus major`) is still removed with it.

@@ -4225,3 +4225,85 @@ def test_many_thumbnails_not_generated_yet_suspend_the_cycle(tmp_path):
     with pytest.raises(worker.Unavailable):
         w.analyze()
     assert len(asked) == worker.NOT_READY_PHOTOS and all(v == (0, False, False) for v in state().values())
+
+
+def _raw_folder(tmp_path, monkeypatch, orientation, preview):
+    """Folder with one RAW (a TIFF under that name: ExifTool reads its orientation) and its embedded JPEG."""
+    from PIL import Image
+    from taxonero.sources.local import LocalFolder
+    root = tmp_path / "raw"
+    root.mkdir()
+    exif = Image.Exif()
+    exif[0x0112] = orientation
+    Image.new("RGB", (600, 400)).save(root / "a.nef", "TIFF", exif=exif)
+    (tmp_path / "data").mkdir()
+    monkeypatch.setattr(LocalFolder, "_binary", lambda self, p, tag: preview if tag == "PreviewImage" else None)
+    src = LocalFolder(root, tmp_path / "data", dry_run=False)
+    list(src.iter_assets())
+    return src, src.asset_id("a.nef")
+
+
+def _embedded(size, top, orientation=None):
+    """JPEG whose red side is `top`: left, top, right, bottom."""
+    import io
+    from PIL import Image
+    im = Image.new("RGB", size, (0, 0, 255))
+    w, h = size
+    im.paste((255, 0, 0), {"left": (0, 0, w // 4, h), "right": (w - w // 4, 0, w, h), "top": (0, 0, w, h // 4), "bottom": (0, h - h // 4, w, h)}[top])
+    exif = Image.Exif()
+    if orientation:
+        exif[0x0112] = orientation
+    buf = io.BytesIO()
+    im.save(buf, "JPEG", quality=95, exif=exif)
+    return buf.getvalue()
+
+
+@pytest.mark.parametrize("orientation,size,red,own", [
+    (6, (600, 400), "left", None),       # camera turned: preview lying down, no orientation of its own
+    (8, (600, 400), "right", None),
+    (3, (600, 400), "bottom", None),
+    (6, (600, 400), "left", 6),          # preview with its own orientation
+    (6, (400, 600), "top", None),        # already upright
+    (1, (600, 400), "top", None),
+])
+def test_raw_preview_is_upright(tmp_path, monkeypatch, orientation, size, red, own):
+    import io
+    from PIL import Image
+    src, aid = _raw_folder(tmp_path, monkeypatch, orientation, _embedded(size, red, own))
+    a = src.get_asset(aid)["exifInfo"]
+    for data in (src.thumbnail(aid, "thumbnail"), src.thumbnail(aid), src.original(aid)):
+        im = Image.open(io.BytesIO(data))
+        assert im.getexif().get(0x0112, 1) == 1
+        assert (im.width < im.height) == (orientation == 6 or orientation == 8) == (a["exifImageWidth"] < a["exifImageHeight"])
+        r, _, b = im.convert("RGB").getpixel((im.width // 2, im.height // 10))
+        assert r > 200 and b < 60                          # the red side is up
+    src.close()
+
+
+def test_raw_thumbnails_of_earlier_versions_are_made_again(tmp_path, monkeypatch, caplog):
+    import sqlite3
+    from taxonero.sources.local import LocalFolder
+    from PIL import Image
+    src, aid = _raw_folder(tmp_path, monkeypatch, 6, _embedded((600, 400), "left"))
+    Image.new("RGB", (60, 40)).save(src.root / "b.jpg")
+    list(src.iter_assets())
+    jpg = src.asset_id("b.jpg")
+    for i in (aid, jpg):
+        src.thumbnail(i)
+    raw, other = src.thumbs / f"{aid}-1440.jpg", src.thumbs / f"{jpg}-1440.jpg"
+    raw.write_bytes(b"lying down")
+    src.close()
+    db = sqlite3.connect(tmp_path / "data" / "local-source.sqlite")
+    db.execute("PRAGMA user_version = 0")                  # as 0.5.6 leaves it
+    db.commit()
+    db.close()
+    caplog.set_level("WARNING")
+    src = LocalFolder(src.root, tmp_path / "data", dry_run=False)
+    assert not raw.exists() and other.exists()
+    assert "1 " in caplog.text and "Re-analyse" in caplog.text   # how to analyse them again, nothing started
+    src.thumbnail(aid)
+    src.close()
+    caplog.clear()
+    src = LocalFolder(src.root, tmp_path / "data", dry_run=False)
+    assert raw.exists() and not caplog.text                # once
+    src.close()

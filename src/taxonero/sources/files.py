@@ -35,6 +35,10 @@ log = logging.getLogger(__name__)
 IMAGE_EXT = {"jpg", "jpeg", "png", "webp", "tif", "tiff", "heic", "heif"} | RAW_EXT
 READ_TAGS = ["DateTimeOriginal", "CreateDate", "GPSLatitude", "GPSLongitude", "Make", "Model", "LensModel",
              "ImageWidth", "ImageHeight", "Orientation"]
+ORIENTATION = 0x0112   # EXIF tag, and what each of its values asks for (same as ImageOps.exif_transpose)
+_T = Image.Transpose
+TRANSPOSE = {2: _T.FLIP_LEFT_RIGHT, 3: _T.ROTATE_180, 4: _T.FLIP_TOP_BOTTOM, 5: _T.TRANSPOSE, 6: _T.ROTATE_270,
+             7: _T.TRANSVERSE, 8: _T.ROTATE_90}
 SIZES = {"thumbnail": 250, "preview": 1440}   # short side, like Immich thumbnails and previews
 KEYWORD_FIELDS = ("lr:HierarchicalSubject", "dc:Subject")   # XMP fields of a tag: the whole of it, its last level
 NAMESPACE = uuid.UUID("6f1c2b8e-6a7d-4a43-9d8e-4f3e5c2a1b90")
@@ -73,6 +77,18 @@ def is_image(name: str) -> bool:
 
 def is_raw(p: Path) -> bool:
     return p.suffix.lower().lstrip(".") in RAW_EXT
+
+
+def _upright(im: Image.Image, meta: dict) -> Image.Image:
+    """Preview embedded in a RAW, turned as the camera was. It follows its own orientation if it has one; otherwise that
+    of the RAW, unless the camera already turned it (portrait preview of a sensor read in landscape)."""
+    if im.getexif().get(ORIENTATION):
+        return ImageOps.exif_transpose(im)
+    turned = meta.get("Orientation")
+    w, h = meta.get("ImageWidth") or 3, meta.get("ImageHeight") or 2
+    if turned in (5, 6, 7, 8) and (im.width - im.height) * (w - h) < 0:
+        return im
+    return im.transpose(TRANSPOSE[turned]) if turned in TRANSPOSE else im
 
 
 def ext_sidecar(p: Path) -> Path:
@@ -124,10 +140,30 @@ class FileSource:
             CREATE TABLE IF NOT EXISTS user_keyword (asset_id TEXT, sidecar TEXT, field TEXT, value TEXT,
                                                      PRIMARY KEY (asset_id, sidecar, field, value));
         """)
+        self._forget_lying_raws()
         self._lock = threading.Lock()
         self.et = ExifTool()
         self.on_file = None   # called for each file walked (scan progress)
         self._odd_names: set[str] = set()
+
+    def _forget_lying_raws(self) -> None:
+        """Once: 0.5.6 and earlier ignored the orientation of the RAW files. Their thumbnails are made again; their
+        analysis is not started again without being asked for, the log says which photos may need it."""
+        if self.db.execute("PRAGMA user_version").fetchone()[0] >= 1:
+            return
+        turned = []
+        for r in self.db.execute("SELECT asset_id, path, meta FROM file").fetchall():
+            if is_raw(Path(r["path"])):
+                for side in SIZES.values():
+                    (self.thumbs / f"{r['asset_id']}-{side}.jpg").unlink(missing_ok=True)
+                if json.loads(r["meta"] or "{}").get("Orientation") in TRANSPOSE:
+                    turned.append(r["path"].rpartition("/")[2])
+        if turned:
+            log.warning("%d RAW photo(s) taken with the camera turned may have been analysed lying down. To analyse again: "
+                        "select them in Photos, then More > Re-analyse. Files: %s%s", len(turned), ", ".join(turned[:50]),
+                        "…" if len(turned) > 50 else "")
+        self.db.execute("PRAGMA user_version = 1")
+        self.db.commit()
 
     # -- to be specified by each source --------------------------------------------------------------------------
 
@@ -276,14 +312,22 @@ class FileSource:
 
     # -- images ----------------------------------------------------------------------------------------------
 
-    def _image(self, p: Path) -> Image.Image:
+    def _image(self, p: Path, meta: dict | None = None) -> Image.Image:
+        """Image of the file; of a RAW, upright. meta: metadata already read, if any (READ_TAGS)."""
         if is_raw(p):   # RAW: the largest JPEG embedded by the camera
             for tag in ("JpgFromRaw", "PreviewImage", "OtherImage"):
                 out = self._binary(p, tag)
                 if out:
-                    return Image.open(io.BytesIO(out))
+                    if not meta:
+                        meta = (self.et.read([str(p)], READ_TAGS) or [{}])[0]
+                    return _upright(Image.open(io.BytesIO(out)), meta)
             raise ValueError(f"RAW without an embedded preview: {p.name}")
         return Image.open(p)
+
+    def _meta(self, asset_id: str) -> dict:
+        with self._lock:
+            r = self.db.execute("SELECT meta FROM file WHERE asset_id = ?", (asset_id,)).fetchone()
+        return json.loads((r and r["meta"]) or "{}")
 
     def _binary(self, p: Path, tag: str) -> bytes | None:
         r = subprocess.run([*(command() or ["exiftool"]), "-b", f"-{tag}", str(p)], capture_output=True, timeout=60, **NO_WINDOW)
@@ -299,7 +343,7 @@ class FileSource:
         cache = self.thumbs / f"{asset_id}-{side}.jpg"
         if cache.exists() and cache.stat().st_mtime >= p.stat().st_mtime:
             return cache.read_bytes()
-        im = ImageOps.exif_transpose(self._image(p)).convert("RGB")
+        im = ImageOps.exif_transpose(self._image(p, self._meta(asset_id))).convert("RGB")
         if min(im.size) > side:
             k = side / min(im.size)
             im = im.resize((round(im.width * k), round(im.height * k)), Image.Resampling.LANCZOS)
@@ -317,7 +361,7 @@ class FileSource:
             raise FileNotFoundError(asset_id)
         if is_raw(p):
             buf = io.BytesIO()
-            self._image(p).save(buf, "JPEG", quality=95)
+            self._image(p, self._meta(asset_id)).convert("RGB").save(buf, "JPEG", quality=95)
             return buf.getvalue()
         return p.read_bytes()
 
