@@ -80,7 +80,10 @@ let statsMap, statsRO;
    the review summary, which is about all the detections. Kept while the application stays open. */
 const STF = { kinds: '', group: '', gmenu: false, data: null };
 async function loadStats() {
-  const [{ observations, taxa }, s, rv] = await Promise.all([api('/api/observations'), api('/api/status'), api('/api/review-stats')]);
+  const [r, s, rv] = await Promise.all([api('/api/observations'), api('/api/status'), api('/api/review-stats')]), taxa = r.taxa;
+  const observations = r.observations.map(([taxon_key, asset_id, taken_at, lat, lon, p, g]) => {
+    const [city, country] = r.places[p], [make, model, lens] = r.gears[g];
+    return { taxon_key, asset_id, taken_at, lat, lon, city, country, make, model, lens }; });
   STF.data = { observations, taxa, s, rv };
   renderStats();
 }
@@ -161,10 +164,13 @@ function renderStats() {
   statsMap = L.map('statsmap', { ...MAP_TOUCH, worldCopyJump: true, scrollWheelZoom: true }).addLayer(baseLayer());
   const pts = obs.filter(o => o.lat != null);
   const css = getComputedStyle(document.documentElement);
-  pts.forEach(o => { const t = taxa[o.taxon_key], g = groupOf(t);
-    L.circleMarker([o.lat, o.lon], { radius: 6, stroke: false,
-      fillColor: css.getPropertyValue(g.cv).trim(), fillOpacity: 1 })
-      .bindPopup(`<a href="#species/${o.taxon_key}?photo=${encodeURIComponent(o.asset_id)}"><img src="/api/thumb/${o.asset_id}?size=thumbnail" style="width:170px;border-radius:8px"></a><br><a href="#species/${o.taxon_key}">${taxName(t)}</a><br><small>${esc([o.city, o.country].filter(Boolean).join(', '))}</small>`).addTo(statsMap); });
+  // Drawn on one canvas, with a single popup filled in at the click: tens of thousands of points stay smooth.
+  const renderer = L.canvas({ padding: 0.3 }), colors = new Map(), dots = L.featureGroup();
+  pts.forEach(o => { const g = groupOf(taxa[o.taxon_key]);
+    if (!colors.has(g)) colors.set(g, css.getPropertyValue(g.cv).trim());
+    dots.addLayer(Object.assign(L.circleMarker([o.lat, o.lon], { renderer, radius: 6, stroke: false, fillColor: colors.get(g), fillOpacity: 1 }), { obs: o })); });
+  dots.bindPopup(({ obs: o }) => `<a href="#species/${o.taxon_key}?photo=${encodeURIComponent(o.asset_id)}"><img src="/api/thumb/${o.asset_id}?size=thumbnail" style="width:170px;border-radius:8px"></a><br><a href="#species/${o.taxon_key}">${taxName(taxa[o.taxon_key])}</a><br><small>${esc([o.city, o.country].filter(Boolean).join(', '))}</small>`);
   if (pts.length) statsMap.fitBounds(pts.map(o => [o.lat, o.lon]), { padding: [30, 30], maxZoom: 8 }); else statsMap.setView([20, 0], 2);
+  dots.addTo(statsMap);   // once the view is known: drawn only once
   setTimeout(() => statsMap.invalidateSize(), 60);
 }

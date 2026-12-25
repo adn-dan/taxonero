@@ -1544,3 +1544,20 @@ def test_small_groups_share_a_row(page):
     small = [x for x in tops if x[0] == 1]
     assert len({t for _, t, _ in small}) < len(small)      # several on the same row
     _no_overflow(page)
+def test_statistics_map_draws_on_a_canvas(page):
+    """One canvas whatever the number of photos, and the popup of the clicked photo only."""
+    _go(page, "#stats")
+    page.wait_for_selector("#statsmap canvas")
+    assert page.locator("#statsmap path.leaflet-interactive").count() == 0
+    o = page.evaluate("""() => { const o = STF.data.observations.find(o => o.lat != null); statsMap.setView([o.lat, o.lon], 17, { animate: false });
+        return { ...o, name: shortName(STF.data.taxa[o.taxon_key]) }; }""")
+    page.locator("#statsmap").scroll_into_view_if_needed()
+    page.wait_for_timeout(200)
+    r = page.locator("#statsmap").bounding_box()
+    page.mouse.click(r["x"] + r["width"] / 2, r["y"] + r["height"] / 2)
+    page.wait_for_selector("#statsmap .leaflet-popup-content img")
+    assert o["name"] in page.inner_text("#statsmap .leaflet-popup-content")
+    assert page.locator(f"#statsmap .leaflet-popup-content a[href*='{o['asset_id']}']").count() == 1
+    assert page.evaluate("STF.data.observations.some(o => o.make && o.model)") and not page.errors, page.errors
+
+

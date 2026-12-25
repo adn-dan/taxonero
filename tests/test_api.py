@@ -541,3 +541,14 @@ def test_identify_with_gpu_full_is_503(client, monkeypatch):
     aid = db.execute("SELECT asset_id FROM asset WHERE kind IS NOT 'VIDEO' LIMIT 1").fetchone()[0]
     r = c.post(f"/api/assets/{aid}/boxes", json={"x": .1, "y": .1, "w": .3, "h": .3})
     assert r.status_code == 503 and r.json()["detail"]["code"] == "gpu_full"
+
+
+def test_observations_in_short_form(client):
+    """Statistics: rows of values, places and equipment listed once, only the useful part of the taxa."""
+    c, _ = client
+    r = c.get("/api/observations").json()
+    assert r["observations"] and all(len(o) == len(r["fields"]) for o in r["observations"])
+    o = dict(zip(r["fields"], r["observations"][0]))
+    assert str(o["taxon_key"]) in r["taxa"] and "lineage" in r["taxa"][str(o["taxon_key"])]
+    assert len(r["places"][o["place"]]) == 2 and len(r["gears"][o["gear"]]) == 3
+    assert len({tuple(p) for p in r["places"]}) == len(r["places"]) and "wikipedia" not in r["taxa"][str(o["taxon_key"])]

@@ -319,14 +319,20 @@ def register(app, c) -> None:
 
     @app.get("/api/observations", dependencies=[Depends(auth)])
     def observations():
-        """Confirmed observations (one per photo and per taxon) with date, place and equipment:
-        the Statistics page computes its charts from this list."""
+        """Confirmed observations (one per photo and per taxon) with date, place and equipment: the Statistics page
+        computes its charts from this list. Short form, for tens of thousands of photos: each row gives the values of
+        "fields", place and gear being positions in the lists of the same name; of the taxa, only what the page shows."""
         rows = db.execute(
-            "SELECT DISTINCT d.taxon_key, a.asset_id, a.taken_at, a.lat, a.lon, a.city, a.state, a.country, "
+            "SELECT DISTINCT d.taxon_key, a.asset_id, a.taken_at, round(a.lat, 5), round(a.lon, 5), a.city, a.country, "
             "a.make, a.model, a.lens FROM detection d JOIN asset a ON a.asset_id = d.asset_id "
             "WHERE d.status = 'confirmed' AND d.taxon_key IS NOT NULL AND a.missing_at IS NULL ORDER BY a.taken_at").fetchall()
         keys = {r["taxon_key"] for r in rows}
-        return {"observations": [dict(r) for r in rows], "taxa": {k: taxon(k) for k in keys}}
+        places, gears = {}, {}
+        obs = [[*r[:5], places.setdefault(tuple(r[5:7]), len(places)), gears.setdefault(tuple(r[7:]), len(gears))] for r in rows]
+        taxa = {k: {f: v for f, v in (taxon(k) or {}).items() if f in ("gbif_key", "scientific_name", "rank", "lineage", "vernacular", "iucn")} or None
+                for k in keys}
+        return {"fields": ["taxon_key", "asset_id", "taken_at", "lat", "lon", "place", "gear"], "observations": obs,
+                "places": list(places), "gears": list(gears), "taxa": taxa}
 
     @app.get("/api/review-stats", dependencies=[Depends(auth)])
     def review_stats():
