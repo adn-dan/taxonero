@@ -1289,8 +1289,12 @@ SEARCH = """() => { window.asked = []; window.gates = {}; const real = window.fe
 
 def test_taxon_picker_keyboard(page):
     page.evaluate(SEARCH)
+    # Answer held back: on a slow machine, the results could be there before Enter, which would then choose the first one.
+    page.evaluate("gates.par = new Promise(ok => { window.open_par = ok; }); null")
     page.fill("#tp-q", "par")
     page.keyboard.press("Enter")                           # nothing shown yet: searched, neither closed nor chosen blindly
+    page.wait_for_function("asked.includes('par')")
+    page.evaluate("open_par()")
     page.wait_for_selector("#tp-res [data-key='1']")
     assert page.evaluate("$('#taxpick').open && picked === undefined")
     page.keyboard.press("ArrowDown"); page.keyboard.press("ArrowDown"); page.keyboard.press("ArrowDown"); page.keyboard.press("ArrowUp")
