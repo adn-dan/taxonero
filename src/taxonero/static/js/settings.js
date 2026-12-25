@@ -218,7 +218,7 @@ function bindSource() {
   const put = async body => {
     try { SRC = await api('/api/source', { method: 'PUT', body: JSON.stringify(body) }); toast(t('src.saved')); }
     catch (e) { toast(t('set.refused', { msg: esc(e.message) })); return; }
-    IMM = await api('/api/immich').catch(() => IMM); renderSettings(); loadStatus();
+    IMM = await api('/api/immich').catch(() => IMM); renderSettings('#srccard *'); loadStatus();
   };
   $('#src-kind').onchange = e => {
     const o = SRC.options.find(x => x.id === e.target.value);
@@ -278,13 +278,13 @@ function bindGone() {
 }
 function bindExtra() {
   if (!$('#xsrccard')) return;
-  const done = async r => { SRC = r; renderSettings(); loadStatus(); };
+  const done = async (r, sent) => { SRC = r; renderSettings(sent); loadStatus(); };
   $('#xsrc-kind').onchange = e => { SRC.addPick = e.target.value; renderSettings(); };
   $('#xsrc-add').onclick = async () => {
     const body = { type: $('#xsrc-kind').value, label: $('#xsrc-label').value.trim(),
       ...($('#xsrc-url') ? { url: $('#xsrc-url').value.trim(), key: $('#xsrc-key').value.trim() } : { path: $('#xsrc-path').value.trim() }) };
     $('#xsrc-add').disabled = true;
-    try { await done(await api('/api/sources/extra', { method: 'POST', body: JSON.stringify(body) })); toast(t('xsrc.added')); }
+    try { await done(await api('/api/sources/extra', { method: 'POST', body: JSON.stringify(body) }), '[id^=xsrc-]'); toast(t('xsrc.added')); }
     catch (e) { toast(t('set.refused', { msg: esc(e.message) })); $('#xsrc-add').disabled = false; }
   };
   $$('#xsrccard [data-xremove]').forEach(b => b.onclick = async () => {
@@ -297,7 +297,7 @@ function bindExtra() {
     const id = b.dataset.xkey, key = $(`#xsrccard [data-xkeyin="${CSS.escape(id)}"]`).value.trim();
     if (!key) return;
     b.disabled = true;
-    try { await done(await api(`/api/sources/extra/${encodeURIComponent(id)}`, { method: 'PUT', body: JSON.stringify({ key }) })); toast(t('xsrc.key_saved')); }
+    try { await done(await api(`/api/sources/extra/${encodeURIComponent(id)}`, { method: 'PUT', body: JSON.stringify({ key }) }), `[data-xkeyin="${CSS.escape(id)}"]`); toast(t('xsrc.key_saved')); }
     catch (e) { toast(t('set.refused', { msg: esc(e.message) })); b.disabled = false; }
   });
   $('#xsrc-browse') && ($('#xsrc-browse').onclick = async () => {
@@ -364,7 +364,7 @@ function bindImmich() {
     try {
       const r = await immCall('PUT', '/api/immich', values());
       if (!r.saved) { $('#imm-state').innerHTML = immichState(r) + `<div class="sub">${t('imm.not_saved')}</div>`; return; }
-      IMM = r; toast(t('imm.saved')); await loadStatus(); renderSettings();
+      IMM = r; toast(t('imm.saved')); await loadStatus(); renderSettings('#immcard *');
     } catch (err) { $('#imm-state').innerHTML = `<div class="immst bad">✗ ${esc(err.message)}</div>`; }
     finally { if (save.isConnected) busy(save, false); }
   };
@@ -453,7 +453,29 @@ function setCtl(r, v) {
       <span id="${id}-win"${v ? '' : ' hidden'}>${t('set.analysis_window.range', { from: `<input type="time" id="${id}-a" aria-label="${esc(t('set.analysis_window'))}" value="${a || '01:00'}">`, to: `<input type="time" id="${id}-b" aria-label="${esc(t('set.analysis_window'))}" value="${b || '07:00'}">` })}</span>`;
   }
 }
-function renderSettings() {
+/* The page is redrawn at every change: what is being typed elsewhere stays, and so does the focus. drop: selector of the
+   fields just sent, whose value is now the one of the server (saved, or refused). */
+const fieldKey = el => { if (el.id) return `#${CSS.escape(el.id)}`;
+  const data = [...el.attributes].filter(a => a.name.startsWith('data-')).map(a => `[${a.name}="${CSS.escape(a.value)}"]`).join(''), box = el.parentElement?.closest('[id]');
+  return data && box ? `#${CSS.escape(box.id)} ${data}` : null; };
+const fieldDefault = el => el.tagName === 'SELECT' ? ([...el.options].find(o => o.defaultSelected) || el.options[0])?.value : el.defaultValue;
+function keepFields(drop) {
+  const root = $('#settings'), at = document.activeElement;
+  const typed = [...root.querySelectorAll('input:not([type=checkbox], [type=radio], [type=range]), select')]
+    .filter(el => el.value !== fieldDefault(el) && !(drop && el.matches(drop))).map(el => [fieldKey(el), fieldDefault(el), el.value]);
+  const focus = root.contains(at) && at !== root ? { key: fieldKey(at), set: at.closest('[id^="set-"]')?.id || (at.dataset.reset && `set-${at.dataset.reset}`), sel: at.selectionStart != null ? [at.selectionStart, at.selectionEnd] : null } : null;
+  return () => {
+    typed.forEach(([k, was, v]) => { const el = k && $(k); if (el && fieldDefault(el) === was) { el.value = v; el.oninput?.(); } });
+    if (!focus) return;
+    let el = focus.key && $(focus.key);
+    if (!el && focus.set) { const box = $(`#${focus.set}`); el = box?.matches('input, select, button') ? box : box?.querySelector('button.on, button, input'); }   // "Default" button gone
+    if (!el) return;
+    el.focus({ preventScroll: true });
+    if (focus.sel) try { el.setSelectionRange(...focus.sel); } catch (e) {}   // not on a number
+  };
+}
+function renderSettings(drop) {
+  const restore = keepFields(drop);
   const v = SETS.values, d = SETS.defaults, e = SETS.env;
   const langs = [...new Set([...(STATE.status?.langs || []), ...(STATE.status?.ui_langs || []), LANG])];
   // Each language in its own language; "names only" if the interface is not translated (fallback: French).
@@ -491,6 +513,7 @@ function renderSettings() {
   bindGone();
   bindLogs();
   bindUndo();
+  restore();
   showSetAnchor();
 }
 /* Names written to the photos: scientific names only, or common names in the interface language or a fixed one. */
@@ -508,7 +531,7 @@ function namesRows(v, opt) {
 }
 async function changeNames(values) {
   if (await saveNames(values)) { SETS = await api('/api/settings'); toast(t('set.saved')); drawBack(); }
-  renderSettings();
+  renderSettings('#set-names_lang');
 }
 function fmtSet(r, x) {
   if (r.type === 'bool') return x ? t('common.yes') : t('common.no');
@@ -527,7 +550,7 @@ async function saveSetting(k, value) {
   } catch (e) {
     toast(t('set.refused', { msg: esc(e.message) })); SETS = await api('/api/settings');
   }
-  renderSettings();
+  renderSettings(`#set-${k}, [id^="set-${k}-"]`);
 }
 function bindSettings() {
   $$('#settings [role=tab]').forEach(b => {
@@ -541,7 +564,7 @@ function bindSettings() {
   $('#set-names_follow_ui') && ($('#set-names_follow_ui').onchange = e => changeNames(e.target.checked && STATE.status?.langs?.includes(LANG)
     ? { names_follow_ui: true, names_lang: LANG } : { names_follow_ui: e.target.checked }));
   $('#set-names_lang') && ($('#set-names_lang').onchange = e => changeNames({ names_lang: e.target.value }));
-  $('#set-lang').onchange = async e => { await setLang(e.target.value); renderSettings(); toast(t('set.lang.changed', { lang: esc(langName(LANG)) })); };
+  $('#set-lang').onchange = async e => { await setLang(e.target.value); renderSettings('#set-lang'); toast(t('set.lang.changed', { lang: esc(langName(LANG)) })); };
   for (const r of SET_ROWS) {
     if (!r.k) continue;
     const el = $(`#set-${r.k}`);

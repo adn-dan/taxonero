@@ -1422,3 +1422,43 @@ def test_dark_theme_maps(page):
     light = page.evaluate(lum)
     assert light == sorted(light, reverse=True)
     assert "invert" not in page.eval_on_selector("#spmap .basemap", "e => getComputedStyle(e).filter")
+def test_settings_keep_what_is_typed_and_the_focus(page):
+    """A setting saved redraws the page: the text being typed elsewhere stays, and the focus too."""
+    _settings(page)
+    page.evaluate("() => { SRC.extra = [{ id: 's1', type: 'immich', url: 'http://b', label: 'B', photos: 1, errors: [], warnings: [], writable: true }]; renderSettings(); }")
+    page.fill("[data-xkeyin=s1]", "half-typed")
+    page.fill("#xsrc-label", "My other folder")
+    page.select_option("#xsrc-kind", "local")
+    page.wait_for_selector("#xsrc-path")
+    assert page.input_value("#xsrc-label") == "My other folder" and page.input_value("[data-xkeyin=s1]") == "half-typed"
+    assert page.evaluate("document.activeElement.id") == "xsrc-kind" or page.evaluate("document.activeElement === document.body") is False
+    page.fill("#xsrc-path", "/a/folder")
+    page.evaluate("$('#xsrc-path').setSelectionRange(2, 2)")
+    page.evaluate("saveSetting('write_description', SETS.values.write_description)")
+    page.wait_for_function("$('#toast')?.textContent.includes(t('set.saved'))")
+    assert page.input_value("#xsrc-path") == "/a/folder"
+    assert page.evaluate("[document.activeElement.id, document.activeElement.selectionStart]") == ["xsrc-path", 2]
+    # Keyboard on a button: it keeps the focus once pressed.
+    page.click("#settab-analysis")
+    b = page.locator("#set-domestic_animals button:not(.on)").first
+    o = b.get_attribute("data-o")
+    b.focus()
+    page.keyboard.press("Enter")
+    page.wait_for_selector(f"#set-domestic_animals button.on[data-o={o}]")
+    page.wait_for_function("o => document.activeElement.dataset.o === o && !!document.activeElement.closest('#set-domestic_animals')", arg=o)
+    # A value refused is not kept: the page shows the one in use.
+    page.click("#settab-source")
+    was = page.input_value("#set-interval_minutes")
+    page.fill("#set-interval_minutes", "999999")
+    page.keyboard.press("Tab")
+    page.wait_for_function("v => $('#set-interval_minutes').value === v", arg=was)
+    assert not page.errors, page.errors
+
+
+def test_settings_cards_are_spaced(page):
+    _settings(page)
+    gaps = page.evaluate("""() => { const c = $$('#setpanel-source > .card').map(x => x.getBoundingClientRect());
+        return c.slice(1).map((r, i) => r.top - c[i].bottom); }""")
+    assert gaps and min(gaps) >= 12, gaps
+
+
