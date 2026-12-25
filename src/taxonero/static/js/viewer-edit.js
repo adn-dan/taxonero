@@ -14,7 +14,12 @@ function keepFocusInViewer(e) {
 }
 
 /* keyboard */
+/* Key held down: the keys that change something act once (the arrows go on). Enter too on a button that has the focus:
+   the browser would click it again and again. */
+const ONCE = /^(Enter|Delete|[xu0-9])$/i;
 document.addEventListener('keydown', e => {
+  if (e.repeat && !['INPUT', 'SELECT', 'TEXTAREA'].includes(e.target.tagName)
+    && (ONCE.test(e.key) || (e.key === ' ' && e.target.closest?.('[role=button]')))) { e.preventDefault(); return; }
   if (CMP.open) { if (!$('#locpick').classList.contains('on')) cmpKey(e); return; }   // comparison open: viewer keys inactive
   if ($('#taxpick').open || $('#locpick').classList.contains('on')) return;   // dialog on top
   if (V.open && e.key === 'Tab') { keepFocusInViewer(e); return; }

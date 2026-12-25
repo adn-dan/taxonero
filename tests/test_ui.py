@@ -1120,3 +1120,56 @@ def test_html_lang_follows_the_interface(browser, base_url):
     pg.wait_for_selector("#syncline, #server", state="attached")
     assert '<html lang="fr">' in served[-1]
     ctx.close()
+
+
+def _open_pending(page, i=0):
+    """Viewer on the i-th photo to review; every answer of the server to /api/... can be held back (hold, release)."""
+    page.goto(page.url.split("#")[0] + "#photos?filter=pending")
+    page.wait_for_function("P.filter === 'pending' && P.done === P.seq && P.assets.length > 4")
+    page.evaluate("""() => { const real = window.fetch; window.held = null; window.sent = [];
+        window.fetch = async (u, o) => {
+            if (o?.method && o.method !== 'GET') sent.push(`${o.method} ${u}`);
+            const r = await real(u, o);
+            if (window.hold && String(u).includes(window.hold)) { window.hold = null; await new Promise(ok => { window.held = ok; }); }
+            return r; }; }""")
+    page.evaluate(f"openViewer(P.assets, {i})")
+    page.wait_for_function("$('#vi-body .cand, #vi-body #b-ok') && document.querySelectorAll('.a9s-annotation').length")
+
+
+@pytest.mark.parametrize("key", ["Enter", "x", "Delete", "1"])
+def test_held_key_reviews_one_photo_only(page, key):
+    _open_pending(page)
+    for _ in range(12):                                    # the system repeats the key while it is held
+        page.keyboard.down(key)
+        page.wait_for_timeout(60)
+    page.keyboard.up(key)
+    page.wait_for_timeout(600)
+    writes = page.evaluate("sent.filter(x => x.includes('/api/detections/'))")
+    assert len(writes) == 1, writes
+    assert not page.errors, page.errors
+
+
+def test_held_enter_on_a_button_and_held_undo(page):
+    _open_pending(page)
+    page.focus("#b-ok")
+    for _ in range(12):
+        page.keyboard.down("Enter")
+        page.wait_for_timeout(60)
+    page.keyboard.up("Enter")
+    page.wait_for_timeout(600)
+    assert len(page.evaluate("sent.filter(x => x.includes('/confirm'))")) == 1
+    page.evaluate("(async () => { V.i = 2; V.sel = firstPending(cur()); drawViewer(); await act('confirm'); V.i = 3; V.sel = firstPending(cur()); await act('confirm'); })()")
+    n = page.evaluate("UNDO.length")
+    for _ in range(6):
+        page.keyboard.down("u")
+        page.wait_for_timeout(60)
+    page.keyboard.up("u")
+    page.wait_for_timeout(400)
+    assert n >= 3 and page.evaluate("UNDO.length") == n - 1
+    # Arrows go on repeating: browsing with the key held.
+    page.evaluate("V.i = 0; V.sel = 0; drawViewer()")
+    for _ in range(3):
+        page.keyboard.down("ArrowRight")
+    page.keyboard.up("ArrowRight")
+    assert page.evaluate("V.i") == 3
+    assert not page.errors, page.errors
