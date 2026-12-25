@@ -223,6 +223,7 @@ code.perm.off { background: color-mix(in srgb, var(--bad) 15%, var(--surface)); 
 /* A drag on the subject never moves the box by accident (zoomed, it moves the photo); its corner
    and edge handles stay active to adjust it. */
 #frame .a9s-shape-handle { pointer-events: none; }
+#frame .a9s-rotation-handle, #frame .a9s-rotation-handle-group { display: none; }   /* boxes are never rotated */
 #frame.zoomed { cursor: grab; } #frame.zoomed:active { cursor: grabbing; }
 #frame .a9s-annotationlayer rect { filter: drop-shadow(0 0 1px rgba(0,0,0,.6)); }
 /* Labels: above the box (or inside if it touches the top), of constant size whatever the zoom. */

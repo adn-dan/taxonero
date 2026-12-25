@@ -536,6 +536,52 @@ def test_viewer_boxes_draw_and_edit(page):
     b = put[0][2]
     assert abs(b["x"] - d["x"]) < .01 and abs(b["y"] - d["y"]) < .01
     assert abs(b["w"] - min(1 - d["x"], d["w"] + 41 / corner[2])) < .015, (b, d, corner)
+HANDLES = """() => $$('#frame .a9s-corner-handle-bottomright .a9s-handle-buffer, #frame .a9s-corner-handle-topleft .a9s-handle-buffer')
+    .map(c => Math.round(c.getBoundingClientRect().width / 2))"""
+
+
+@pytest.mark.parametrize("slow", [False, True], ids=["fast", "slow preview"])
+def test_corner_handles_keep_their_size(page, slow):
+    """10 px around each corner, on the first photo opened after the page, the next one, and zoomed: Annotorious only
+    computes their size when its layer is resized, which can be before the photo is there, or on the thumbnail."""
+    go_on = threading.Event()
+    held = []
+    if slow:
+        page.route(lambda u: "/api/thumb/" in u and "size=thumbnail" not in u, lambda r: r.continue_() if go_on.is_set() else held.append(r))
+    page.goto(page.url.split("#")[0] + "#photos")
+    page.click("#pfilters [data-f=all]")
+    page.wait_for_selector("#pfilters [data-f=all].on")
+    page.wait_for_selector("#pgrid .tile")
+    first, second = page.evaluate("P.assets.flatMap((a, i) => a.kind !== 'VIDEO' && a.detections.length ? [i] : []).slice(0, 2)")
+    ready = f"() => {{ const r = ({HANDLES})(); return r.length === 2 && r.every(v => Math.abs(v - 10) <= 1); }}"
+    shown = "small => $('#photo').complete && $('#photo').naturalWidth && $('#photo').src.includes('size=thumbnail') === small && !$('#frame').classList.contains('swap')"
+
+    def check(what):
+        page.wait_for_timeout(300)
+        assert page.evaluate(ready), (what, page.evaluate(HANDLES))
+        assert not page.locator("#frame [class*=a9s-rotation-handle]:visible").count(), what   # boxes are never rotated
+    page.evaluate(f"openViewer(P.assets, {first})")
+    if slow:
+        page.wait_for_function(shown, arg=True)
+        check("thumbnail")
+        go_on.set()
+        for r in held:
+            r.continue_()
+    page.wait_for_function(shown, arg=False)
+    check("first photo")
+    with page.expect_response("**/api/full/**"):
+        page.evaluate("zoomToSubject()")
+    page.wait_for_function("pz.getScale() > 1.4")
+    check("zoomed")
+    page.evaluate("resetZoom()")
+    page.wait_for_function("!zoomed()")
+    check("zoom left")
+    page.evaluate(f"V.i = {second}; V.sel = 0; drawViewer()")
+    page.wait_for_function("id => $('#photo').dataset.id === id", arg=page.evaluate(f"P.assets[{second}].asset_id"))
+    page.wait_for_function(shown, arg=False)
+    check("next photo")
+    page.set_viewport_size({"width": 1000, "height": 700})
+    check("window resized")
     assert not page.errors, page.errors
 
 

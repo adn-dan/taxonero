@@ -9,9 +9,20 @@
    - Drawing a box needs draw mode (B or icon), with the mouse as with a finger.
    The labels (name of the taxon) are an HTML layer on top, of constant size on screen. */
 const HANDLES = '.a9s-handle, .a9s-shape-handle, .a9s-edge-handle, .a9s-corner-handle, .a9s-touch-handle';
-const anno = Annotorious.createImageAnnotator($('#photo'), {
-  drawingEnabled: false, drawingMode: 'drag', disableUndoRedoKeys: true, theme: 'dark',
-});
+/* Annotorious computes the scale of the handles only when its layer is resized. That can be before the photo is there
+   (infinite scale, handles of size 0: Chromium), or on the thumbnail (tiny handles on the preview, 6 times larger).
+   Its computation is kept at creation, to run it again when the image or the zoom changes: rescale(). */
+const rescales = [];
+const anno = (() => {
+  const Observer = window.ResizeObserver;
+  window.ResizeObserver = class extends Observer { constructor(compute) { super(compute); rescales.push(compute); } };
+  try {
+    return Annotorious.createImageAnnotator($('#photo'), {
+      drawingEnabled: false, drawingMode: 'drag', disableUndoRedoKeys: true, theme: 'dark',
+    });
+  } finally { window.ResizeObserver = Observer; }
+})();
+function rescale() { if (natural()[0] && $('#photo').clientWidth) rescales.forEach(compute => compute()); }
 const pz = Panzoom($('#pz'), { minScale: 1, maxScale: 8, contain: 'outside', excludeClass: 'pz-skip', cursor: '' });
 
 /* Annotorious gives no name to its layer nor to the handles it adds around the selected box. */
@@ -78,6 +89,7 @@ function drawLabels() {
     return `<span class="vlbl ${d.status}${k === V.sel ? ' sel' : ''}${inside ? ' in' : ''}" style="${pos}">${subjectIcon(d)} ${esc(shortName(d.taxon))}${traitTag(d)}${d.status === 'confirmed' ? ' ✓' : ''}</span>`;
   }).join('');
 }
+$('#photo').addEventListener('load', rescale);   // after the listener of Annotorious, which takes the size of the new image
 // After layout: Annotorious reads the image size again at the next frame (otherwise a NaN scale for a moment).
 $('#photo').addEventListener('load', () => { if (V.open) requestAnimationFrame(() => requestAnimationFrame(() => { if (V.open) drawBoxes(); })); });
 
@@ -164,6 +176,7 @@ $('#pz').addEventListener('panzoomchange', e => {
   $('#pz').style.setProperty('--z', z);
   $('#frame').classList.toggle('zoomed', z > 1.001);
   anno.setStyle(a => boxStyle(a));
+  rescale();   // handles of constant size on screen, like the strokes
   syncDraw();
   if (z > 1.2) loadFull();
 });
