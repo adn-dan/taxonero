@@ -753,7 +753,7 @@ main:has(#v-photos.on #ptimeline:not([hidden])) { padding-right: 60px; }
 #taxpick h2 { margin: 0 0 4px; font-size: 18px; font-weight: 500; } #taxpick .sub { font-size: 13px; margin: 0 0 12px; }
 .tpres { display: flex; flex-direction: column; max-height: 40vh; overflow-y: auto; margin: 8px 0; }
 .tpres button { text-align: left; border: 0; background: none; padding: 8px 10px; border-radius: 8px; cursor: pointer; font: inherit; color: var(--ink); }
-.tpres button:hover, .tpres button:focus-visible { background: var(--surface-2); }
+.tpres button:hover, .tpres button:focus-visible, .tpres button.sel { background: var(--surface-2); }
 #taxpick .actions { display: flex; justify-content: flex-end; }
 @media (max-width: 1000px) {
   .notphone { display: none; } .onlyphone { display: flex; flex-direction: column; gap: 4px; }

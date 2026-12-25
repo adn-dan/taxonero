@@ -266,21 +266,46 @@ function invertSel() {
   else { P.excl = new Set(P.sel); P.sel.clear(); P.allSel = true; }
   refreshSel();
 }
-/* Choice of a species (one photo or a selection): search in GBIF, common or Latin name. */
+/* Choice of a species (one photo or a selection): search in GBIF, common or Latin name. Arrows to choose, Enter takes
+   the chosen result or the first one. One character is enough in Chinese and Japanese (熊: bear). */
+const CJK = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u;
 function pickTaxon(title, sub = '') {
   const dlg = $('#taxpick');
   dlg.innerHTML = `<form method="dialog"><h2>${title}</h2>${sub ? `<p class="sub">${sub}</p>` : ''}
     <label class="field">${ic('search')}<input id="tp-q" autocomplete="off" placeholder="${esc(t('cand.search'))}"></label>
     <div id="tp-res" class="tpres"></div><div class="actions"><button class="btn" value="">${t('common.cancel')}</button></div></form>`;
   return new Promise(resolve => {
-    let tm, chosen = null;
-    const inp = $('#tp-q');
-    inp.oninput = () => { clearTimeout(tm); tm = setTimeout(async () => {
-      if (inp.value.length < 3) { $('#tp-res').innerHTML = ''; return; }
-      const res = await api(`/api/taxa/search?q=${encodeURIComponent(inp.value)}`).catch(() => []);
-      $('#tp-res').innerHTML = res.map(r => `<button type="button" data-key="${r.gbif_key}"><i>${esc(r.name)}</i> ${esc(r.common)} <small>${esc(rankName(r.rank))}</small></button>`).join('');
-      $$('#tp-res button').forEach(b => b.onclick = () => { chosen = { gbif_key: +b.dataset.key, label: b.innerHTML }; dlg.close(); });
-    }, 300); };
+    let tm, chosen = null, req = 0, shown = null, sel = -1;   // shown: text whose results are displayed
+    const inp = $('#tp-q'), box = $('#tp-res'), items = () => $$('#tp-res [data-key]');
+    const enough = q => q.length >= (CJK.test(q) ? 1 : 3);
+    const pick = b => { chosen = { gbif_key: +b.dataset.key, label: b.innerHTML }; dlg.close(); };
+    const search = async () => {
+      clearTimeout(tm);
+      const q = inp.value.trim(), mine = ++req;   // a slower answer to an older text is ignored
+      shown = null; sel = -1;
+      if (!enough(q)) { box.innerHTML = ''; return; }
+      let html;
+      try {
+        const res = await api(`/api/taxa/search?q=${encodeURIComponent(q)}`);
+        html = res.map(r => `<button type="button" data-key="${r.gbif_key}"><i>${esc(r.name)}</i> ${esc(r.common)} <small>${esc(rankName(r.rank))}</small></button>`).join('')
+          || `<p class="sub" role="status">${t('search.none')}</p>`;
+      } catch (e) { html = `<p class="sub" role="alert">${esc(e.message)}</p>`; }
+      if (mine !== req || !dlg.open) return;
+      box.innerHTML = html; shown = q;
+      items().forEach(b => b.onclick = () => pick(b));
+    };
+    inp.oninput = () => { clearTimeout(tm); tm = setTimeout(search, 300); };
+    inp.onkeydown = e => {
+      if (e.isComposing || !['Enter', 'ArrowDown', 'ArrowUp'].includes(e.key)) return;   // composing: Japanese or Chinese input method
+      e.preventDefault();   // Enter would press Cancel, the only button of the form
+      if (e.repeat && e.key === 'Enter') return;
+      const list = items(), fresh = shown === inp.value.trim();
+      if (e.key === 'Enter') { if (!fresh) search(); else if (list.length) pick(list[Math.max(sel, 0)]); return; }
+      if (!fresh || !list.length) return;
+      sel = e.key === 'ArrowDown' ? Math.min(sel + 1, list.length - 1) : Math.max(sel - 1, 0);
+      list.forEach((b, i) => b.classList.toggle('sel', i === sel));
+      list[sel].scrollIntoView({ block: 'nearest' });
+    };
     dlg.onclose = () => resolve(chosen);
     dlg.showModal(); inp.focus();
   });

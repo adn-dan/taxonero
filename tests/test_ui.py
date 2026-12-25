@@ -1226,3 +1226,56 @@ def test_late_answer_of_a_photo_does_not_replace_the_next_one(page, what):
     if what not in ("rescan", "trait"):
         assert page.evaluate("UNDO.at(-1).asset") == a
     assert not page.errors, page.errors
+
+
+SEARCH = """() => { window.asked = []; window.gates = {}; const real = window.fetch;
+    const hit = (k, n) => ({ gbif_key: k, name: n, rank: 'species', common: '' });
+    const found = { par: [hit(1, 'Parus major'), hit(2, 'Parus minor'), hit(3, 'Parus ater')], paru: [hit(9, 'Late one')], '熊': [hit(5, 'Ursus')], zzz: [] };
+    window.fetch = async (u, o) => { const q = String(u).startsWith('/api/taxa/search') && new URLSearchParams(u.split('?')[1]).get('q');
+      if (!q) return real(u, o);
+      asked.push(q); if (gates[q]) await gates[q];
+      return q === 'boom' ? new Response(JSON.stringify({ detail: 'GBIF down' }), { status: 502 }) : new Response(JSON.stringify(found[q] || [hit(7, q)])); };
+    window.picked = undefined; pickTaxon('Title').then(x => { window.picked = x; }); }"""
+
+
+def test_taxon_picker_keyboard(page):
+    page.evaluate(SEARCH)
+    page.fill("#tp-q", "par")
+    page.keyboard.press("Enter")                           # nothing shown yet: searched, neither closed nor chosen blindly
+    page.wait_for_selector("#tp-res [data-key='1']")
+    assert page.evaluate("$('#taxpick').open && picked === undefined")
+    page.keyboard.press("ArrowDown"); page.keyboard.press("ArrowDown"); page.keyboard.press("ArrowDown"); page.keyboard.press("ArrowUp")
+    page.keyboard.press("Enter")
+    page.wait_for_function("window.picked")
+    assert page.evaluate("picked.gbif_key") == 2
+    page.evaluate(SEARCH)
+    page.fill("#tp-q", "par")
+    page.wait_for_selector("#tp-res [data-key='1']")
+    page.keyboard.press("Enter")                           # no choice made: the first one
+    page.wait_for_function("window.picked && picked.gbif_key === 1 && !$('#taxpick').open")
+    assert not page.errors, page.errors
+
+
+def test_taxon_picker_messages_order_and_one_character(page):
+    page.evaluate(SEARCH)
+    page.fill("#tp-q", "熊")
+    page.wait_for_selector("#tp-res [data-key='5']")
+    page.fill("#tp-q", "zz")
+    page.wait_for_function("!$('#tp-res').textContent.trim()")
+    page.fill("#tp-q", "zzz")
+    page.wait_for_function("$('#tp-res').textContent.includes(t('search.none'))")
+    page.fill("#tp-q", "boom")
+    page.wait_for_selector("#tp-res [role=alert]")
+    assert "GBIF down" in page.inner_text("#tp-res")
+    # Answer of an older text arriving last: ignored.
+    page.evaluate("gates.paru = new Promise(ok => { window.open_paru = ok; }); null")
+    page.fill("#tp-q", "paru")
+    page.wait_for_function("asked.includes('paru')")
+    page.fill("#tp-q", "par")
+    page.wait_for_selector("#tp-res [data-key='1']")
+    page.evaluate("open_paru()")
+    page.wait_for_timeout(300)
+    assert page.locator("#tp-res [data-key='9']").count() == 0 and page.locator("#tp-res [data-key='1']").count() == 1
+    page.click("#taxpick .actions button")
+    page.wait_for_function("window.picked === null")
+    assert not page.errors, page.errors

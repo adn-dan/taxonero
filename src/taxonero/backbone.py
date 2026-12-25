@@ -14,6 +14,7 @@ the API moves to another version of the taxonomy, Taxonomy queries the API as be
 
 import io
 import logging
+import re
 import sqlite3
 import threading
 import time
@@ -24,6 +25,7 @@ import httpx
 
 log = logging.getLogger(__name__)
 
+CJK = re.compile("[\u3040-\u30ff\u3400-\u9fff]")   # Chinese and Japanese characters
 URL = "https://hosted-datasets.gbif.org/datasets/backbone/current/backbone.zip"
 DATASET = "https://api.gbif.org/v1/dataset/d7dddbf4-2cf0-4f39-9b2a-bb099caae36c"
 SCHEMA = """
@@ -185,7 +187,7 @@ class Backbone:
         """Search by the start of a scientific or common name (viewer search field): accepted
         taxa, species first, common name in the names language if there is one."""
         q = q.strip().replace("\\", "").replace("%", "").replace("_", "")
-        if len(q) < 2:
+        if len(q) < (1 if CJK.search(q) else 2):   # one character is a name in Chinese and Japanese (熊: bear)
             return []
         ranks = ("SPECIES", "GENUS", "FAMILY", "SUBSPECIES", "ORDER", "CLASS")
         hits: dict[int, dict] = {}

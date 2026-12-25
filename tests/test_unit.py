@@ -1018,7 +1018,7 @@ def test_local_backbone(tmp_path):
             taxon(7000001, "Morus", "genus", "accepted", kingdom="Plantae", genus="Morus", family="Moraceae"),
             taxon(7000002, "Morus", "genus", "accepted", kingdom="Animalia", genus="Morus", family="Sulidae")]
     vern = ["taxonID\tvernacularName\tlanguage\tcountry\tcountryCode\tsex\tlifeStage\tsource",
-            "5219243\tRenard roux\tfr\t\t\t\t\tx", "5219243\tRed Fox\ten\t\t\t\t\tx", "5219243\t \tfr\t\t\t\t\tx"]
+            "5219243\tRenard roux\tfr\t\t\t\t\tx", "5219243\tRed Fox\ten\t\t\t\t\tx", "5219243\t狐\tzh\t\t\t\t\tx", "5219243\t \tfr\t\t\t\t\tx"]
     archive = tmp_path / "backbone.zip"
     with zipfile.ZipFile(archive, "w") as z:
         for name, lines in (("Taxon.tsv", rows), ("VernacularName.tsv", vern)):
@@ -1036,6 +1036,7 @@ def test_local_backbone(tmp_path):
     assert sp["canonicalName"] == "Vulpes vulpes" and sp["authorship"] == "(Linnaeus, 1758)" and sp["species"] == "Vulpes vulpes"
     assert sp["family"] == "Canidae" and sp["rank"] == "SPECIES"
     assert [h["gbif_key"] for h in bb.search("renard")] == [5219243] and bb.search("renard")[0]["common"] == "Renard roux"
+    assert [h["gbif_key"] for h in bb.search("狐", "zh")] == [5219243] and bb.search("R") == []   # one character
     assert bb.search("Vulp")[0]["gbif_key"] == 5219243                           # species before genus
 
     asked = []
