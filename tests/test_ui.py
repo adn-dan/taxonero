@@ -6,6 +6,7 @@ a missing script file, a page that no longer shows, an overflow on a phone.
 
 Skipped if Playwright or Firefox are missing."""
 
+import contextlib
 import socket
 import threading
 import time
@@ -15,9 +16,9 @@ import pytest
 sync_api = pytest.importorskip("playwright.sync_api")
 
 
-@pytest.fixture
-def base_url(dev_app):
-    """Dashboard served by uvicorn on a free port, for the duration of the test."""
+@contextlib.contextmanager
+def _served(s, w):
+    """Dashboard served by uvicorn on a free port."""
     import uvicorn
     from taxonero.web import create_app
     s, w = dev_app
@@ -31,9 +32,17 @@ def base_url(dev_app):
         if server.started:
             break
         time.sleep(0.05)
-    yield f"http://127.0.0.1:{port}/"
-    server.should_exit = True
-    thread.join(5)
+    try:
+        yield f"http://127.0.0.1:{port}/"
+    finally:
+        server.should_exit = True
+        thread.join(5)
+
+
+@pytest.fixture
+def base_url(dev_app):
+    with _served(*dev_app) as url:
+        yield url
 
 
 @pytest.fixture(scope="session")
@@ -1302,6 +1311,42 @@ def test_photos_gone_at_once_shown_in_the_settings(page):
     page.click(".gonecard [data-gone]")
     page.wait_for_function("$('.gonecard button').disabled")
     assert sent == [{"id": "s1"}] and not page.errors, page.errors
+@pytest.mark.parametrize("deleted", [30, 40], ids=["most", "all"])
+def test_mass_deletion_confirmed_by_the_user(browser, tmp_path, deleted):
+    """Real folder, files really deleted: nothing is hidden, the settings ask, and the answer hides them."""
+    from PIL import Image
+    from taxonero.config import Settings
+    from taxonero.worker import Worker
+    photos = tmp_path / "photos"
+    photos.mkdir()
+    for i in range(40):
+        Image.new("RGB", (32, 24)).save(photos / f"{i:02}.jpg")
+    s = Settings(data_dir=tmp_path / "data", gbif_local=False, dashboard_no_auth=True, source="local", photos_dir=photos)
+    w = Worker(s, analyzer=object())
+    w.check(), w.scan()
+    for i in range(deleted):
+        (photos / f"{i:02}.jpg").unlink()
+    w.reconcile(force=True)
+    with _served(s, w) as url:
+        ctx = browser.new_context(locale="fr-FR", bypass_csp=True)
+        page = ctx.new_page()
+        shown = """() => fetch('/api/photos?filter=all').then(r => r.json()).then(d => (d.assets || d.photos || d).length)"""
+        page.goto(url + "#settings")
+        page.wait_for_selector("#settab-source")
+        page.click("#settab-source")
+        page.wait_for_selector(".gonecard")
+        assert f"{deleted} photos sur 40" in page.inner_text(".gonecard") and page.evaluate(shown) == 40
+        page.click(".gonecard [data-gone]")
+        page.wait_for_function("$('.gonecard button').disabled")
+        page.wait_for_timeout(300)
+        w.reconcile()                                      # next cycle, without forcing it
+        assert page.evaluate(shown) == 40 - deleted
+        page.reload()
+        page.wait_for_selector("#settab-source")
+        page.click("#settab-source")
+        assert page.locator(".gonecard").count() == 0
+        ctx.close()
+    w.client.close()
 
 
 def test_removing_an_immich_account_advises_to_change_its_key(page):
