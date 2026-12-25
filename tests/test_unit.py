@@ -1303,6 +1303,22 @@ def test_slow_keyword_reading_does_not_hold_back_the_other_photos(tmp_path):
     et.close()
 
 
+def test_file_left_by_an_interrupted_write_does_not_block_the_next_ones(tmp_path):
+    """ExifTool killed halfway (no answer, power cut) leaves its temporary file, and refuses to write as long as it is
+    there. An old one is removed; a recent one may belong to a write in progress."""
+    import os
+    from taxonero.sources.exiftool import ExifToolError
+    src, et, root, keywords = _keyword_source(tmp_path, "a.jpg")
+    left = root / "a.jpg.xmp_exiftool_tmp"
+    left.write_text("cut")
+    et.write(str(root / "a.jpg.xmp"), ["-XMP-dc:Subject=jardin"])   # new file: no temporary file
+    with pytest.raises(ExifToolError):
+        src.bulk_tag([TIT], [src.asset_id("a.jpg")])
+    assert left.exists()
+    os.utime(left, (1, 1))
+    src.untag_assets(TIT, [src.asset_id("a.jpg")])
+    src.bulk_tag([TIT], [src.asset_id("a.jpg")])
+    assert keywords() == [["jardin", "Parus major"], ["Nature|Aves|Paridae|Parus major"]] and not left.exists()
     src.close()
     et.close()
 

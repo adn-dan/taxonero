@@ -21,6 +21,8 @@ log = logging.getLogger(__name__)
 # Without an answer (s): network drive gone, file ExifTool never comes back from. Killed, and started again.
 TIMEOUT = 60
 TIMEOUT_PER_FILE = 1   # added for each file of a batch (slow drive)
+# Age (s) from which the temporary file of a write is a leftover (ExifTool killed, power cut), not a write in progress.
+LEFTOVER = 600
 
 # Windows: no console window at every ExifTool launch (desktop application).
 NO_WINDOW = {"creationflags": subprocess.CREATE_NO_WINDOW} if sys.platform == "win32" else {}
@@ -188,7 +190,10 @@ class ExifTool:
 
     def write(self, path: str, assignments: list[str]) -> None:
         """Write values (e.g. -XMP-dc:Subject+=Tit); create the file if it is a missing .xmp."""
-        out, err = self.run("-ec", "-overwrite_original", "-charset", "filename=utf8", *assignments, path)
+        args = ("-ec", "-overwrite_original", "-charset", "filename=utf8", *assignments, path)
+        out, err = self.run(*args)
+        if "Temporary file already exists" in err and _remove_leftover(Path(f"{path}_exiftool_tmp")):
+            out, err = self.run(*args)
         if "1 image files updated" not in out and "1 image files created" not in out and "unchanged" not in out:
             raise ExifToolError((err or out).strip() or f"write refused: {path}")
 
@@ -197,6 +202,18 @@ class ExifTool:
             p, self._proc = self._proc, None
             if p is not None:
                 _stop(p)
+
+
+def _remove_leftover(tmp: Path) -> bool:
+    """Temporary file of an interrupted write removed: as long as it is there, ExifTool refuses to write."""
+    try:
+        if time.time() - tmp.stat().st_mtime < LEFTOVER:
+            return False
+        tmp.unlink()
+    except OSError:
+        return False
+    log.warning("temporary file of an interrupted write removed: %s", tmp.name)
+    return True
 
 
 def escape(value: str) -> str:
