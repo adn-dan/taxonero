@@ -1,3 +1,4 @@
+import json
 import os
 import sys
 import time
@@ -4390,3 +4391,51 @@ def test_public_identify_busy_costs_nothing_and_slow_upload_ends(tmp_path, monke
         await asyncio.wait_for(app(scope, receive, send), 5)
         return sent[0]["status"]
     assert asyncio.run(slow()) == 408 and asyncio.run(slow()) == 408
+
+
+HANGING = """import sys, time
+args = []
+for line in sys.stdin:
+    line = line.rstrip("\\n")
+    if line != "-execute":
+        args.append(line)
+        continue
+    if any("hang" in a for a in args):
+        time.sleep(600)
+    print('[{"SourceFile": "ok"}]\\n{done}', flush=True)
+    print("{done}", file=sys.stderr, flush=True)
+    args = []
+"""
+
+
+def test_exiftool_that_no_longer_answers_is_restarted(tmp_path, monkeypatch):
+    """One file ExifTool never comes back from (network drive gone, broken file): no source could be read any more."""
+    import sys
+    import threading
+    import time
+    from taxonero.sources import exiftool
+    monkeypatch.setattr(exiftool, "TIMEOUT", 1, raising=False)
+    monkeypatch.setattr(exiftool, "TIMEOUT_PER_FILE", 0, raising=False)
+    fake = tmp_path / "fake.py"
+    fake.write_text(HANGING)
+    et, out = exiftool.ExifTool([sys.executable, str(fake)]), {}
+
+    def use():
+        et.read(["a"], [])
+        first = et._proc
+        try:
+            et.write("hang.xmp", ["-x"])
+        except exiftool.ExifToolError as e:
+            out["error"] = str(e)
+        out["killed"] = first.poll() is not None
+        out["read"] = et.read(["a", "hang.jpg", "b"], [])      # the two others are read all the same
+    th = threading.Thread(target=use, daemon=True)
+    t0 = time.monotonic()
+    th.start()
+    th.join(20)
+    if th.is_alive():
+        et._proc.kill()
+    assert not th.is_alive() and time.monotonic() - t0 < 15
+    assert "no answer" in out["error"] and out["killed"]
+    assert len(out["read"]) == 2
+    et.close()

@@ -6,13 +6,21 @@ for its next command): every one still open is closed when Python exits."""
 
 import atexit
 import json
+import logging
 import os
 import queue
 import shutil
 import subprocess
 import sys
 import threading
+import time
 from pathlib import Path
+
+log = logging.getLogger(__name__)
+
+# Without an answer (s): network drive gone, file ExifTool never comes back from. Killed, and started again.
+TIMEOUT = 60
+TIMEOUT_PER_FILE = 1   # added for each file of a batch (slow drive)
 
 # Windows: no console window at every ExifTool launch (desktop application).
 NO_WINDOW = {"creationflags": subprocess.CREATE_NO_WINDOW} if sys.platform == "win32" else {}
@@ -22,6 +30,10 @@ INSTALL_HINT = {"win32": "https://exiftool.org (exiftool.exe in the PATH)", "dar
 
 
 class ExifToolError(RuntimeError):
+    pass
+
+
+class ExifToolTimeout(ExifToolError):
     pass
 
 
@@ -66,8 +78,18 @@ def _stop(p: subprocess.Popen) -> None:
         p.stdin.flush()
         p.wait(5)
     except (OSError, ValueError, subprocess.TimeoutExpired):
-        p.kill()
+        _kill(p)
+
+
+def _kill(p: subprocess.Popen) -> None:
+    _OPEN.discard(p)
+    if sys.platform == "win32":   # exiftool.exe starts a Perl of its own, which would go on without it
+        subprocess.run(["taskkill", "/F", "/T", "/PID", str(p.pid)], capture_output=True, **NO_WINDOW)
+    p.kill()
+    try:
         p.wait(5)
+    except subprocess.TimeoutExpired:   # stuck in the system (network drive): it ends when that lets it go
+        log.warning("ExifTool process %d does not stop", p.pid)
 
 
 @atexit.register
@@ -81,7 +103,8 @@ class ExifTool:
     def __init__(self, cmd: list[str] | None = None):
         self.cmd = cmd or command() or ["exiftool"]
         self._proc: subprocess.Popen | None = None
-        self._errors: queue.Queue = queue.Queue()   # error lines of the process (None: its error output is closed)
+        self._out: queue.Queue = queue.Queue()      # lines of the process (None: output closed)
+        self._errors: queue.Queue = queue.Queue()   # and those of its error output
         self._lock = threading.Lock()
 
     def _start(self) -> subprocess.Popen:
@@ -93,23 +116,26 @@ class ExifTool:
             _OPEN.add(self._proc)
             # Error output read as it comes, in its own thread: read only after the standard output, a batch with many
             # errors (unreadable files) filled its pipe (a few KB) and ExifTool waited there for ever, as did the scan.
-            self._errors = queue.Queue()
-            threading.Thread(target=self._drain, args=(self._proc, self._errors), daemon=True, name="exiftool-errors").start()
+            # The standard output too: a blocked read cannot be given up on any other way, on Windows in particular.
+            self._out, self._errors = queue.Queue(), queue.Queue()
+            for pipe, lines in ((self._proc.stdout, self._out), (self._proc.stderr, self._errors)):
+                threading.Thread(target=self._drain, args=(pipe, lines), daemon=True, name="exiftool-output").start()
         return self._proc
 
     @staticmethod
-    def _drain(p: subprocess.Popen, errors: queue.Queue) -> None:
+    def _drain(pipe, lines: queue.Queue) -> None:
         try:
-            for line in p.stderr:
-                errors.put(line)
+            for line in pipe:
+                lines.put(line)
         except (OSError, ValueError):   # process stopped, pipe closed
             pass
         finally:
-            errors.put(None)
+            lines.put(None)
 
-    def run(self, *args: str) -> tuple[str, str]:
+    def run(self, *args: str, timeout: float | None = None) -> tuple[str, str]:
         """One command (one argument per item, as on the command line); return (output, errors). Values
-        are passed with -ec: line breaks written \\n, backslash \\\\."""
+        are passed with -ec: line breaks written \\n, backslash \\\\. ExifToolTimeout after `timeout` seconds
+        without the end of the answer (TIMEOUT by default): the process is killed, the next command starts another."""
         if any("\n" in a for a in args):
             raise ValueError("argument on several lines: escape it (\\n) with -ec")
         with self._lock:
@@ -118,25 +144,47 @@ class ExifTool:
             # with -q, and one from a previous command sometimes remains, ignored.
             p.stdin.write("\n".join([*args, "-echo3", "{done}", "-echo4", "{done}", "-execute"]) + "\n")
             p.stdin.flush()
-            out = []
-            for line in p.stdout:
-                if line.rstrip("\n") == "{done}":
-                    break
-                if line.rstrip("\n") != "{ready}":
-                    out.append(line)
-            err, errors = [], self._errors
-            while (line := errors.get()) is not None and line.rstrip("\n") != "{done}":
-                err.append(line)
-            if line is None:   # process gone: the next command starts another one, with its own queue
-                errors.put(None)
-        return "".join(out), "".join(err)
+            end = time.monotonic() + (timeout or TIMEOUT)
+            answer = []
+            for lines in (self._out, self._errors):   # None: process gone, the next command starts another one
+                got = []
+                try:
+                    while (line := lines.get(timeout=max(0.0, end - time.monotonic()))) is not None and line.rstrip("\n") != "{done}":
+                        got.append(line)
+                except queue.Empty:
+                    self._proc = None
+                    _kill(p)
+                    raise ExifToolTimeout(f"no answer from ExifTool after {timeout or TIMEOUT:.0f} s: {args[-1] if args else ''}") from None
+                answer.append("".join(x for x in got if x.rstrip("\n") != "{ready}"))
+        return answer[0], answer[1]
 
     def read(self, paths: list[str], tags: list[str]) -> list[dict]:
         """Metadata of several files (numeric values, -n), one entry per readable file."""
         if not paths:
             return []
-        out, _ = self.run("-j", "-n", "-q", "-q", "-ec", "-charset", "filename=utf8", *(f"-{t}" for t in tags), *paths)
+        try:
+            out, _ = self.run("-j", "-n", "-q", "-q", "-ec", "-charset", "filename=utf8", *(f"-{t}" for t in tags), *paths,
+                              timeout=TIMEOUT + TIMEOUT_PER_FILE * len(paths))
+        except ExifToolTimeout as e:
+            if len(paths) == 1:
+                raise
+            # One file blocks the batch: the others are read all the same.
+            log.warning("%s; batch of %d files read again one by one", e, len(paths))
+            return self._read_one_by_one(paths, tags)
         return json.loads(out) if out.strip() else []
+
+    def _read_one_by_one(self, paths: list[str], tags: list[str]) -> list[dict]:
+        """Batch that got no answer: each file on its own; given up after 3 blocked ones (the drive, not a file)."""
+        found, blocked = [], 0
+        for p in paths:
+            try:
+                found += self.read([p], tags)
+            except ExifToolTimeout as e:
+                log.warning("file not read: %s", e)
+                blocked += 1
+                if blocked >= 3:
+                    raise
+        return found
 
     def write(self, path: str, assignments: list[str]) -> None:
         """Write values (e.g. -XMP-dc:Subject+=Tit); create the file if it is a missing .xmp."""
