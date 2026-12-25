@@ -5,13 +5,14 @@ import hashlib
 import io
 import json
 import logging
+import os
 import queue
 import sqlite3
 import sys
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from dataclasses import asdict
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -318,6 +319,7 @@ class Worker:
         self._load_error: BaseException | None = None
         self.progress: dict = {"running": False, "step": None, "done": 0, "total": 0, "current": None, "step_started": None,
                                "started": None, "finished": None, "error": None}
+        self._private_backups()
         n = tidy_names(self.db)
         if n:
             log.info("%d common name(s) set back to normal case (e.g. \"DOGS\")", n)
@@ -336,32 +338,52 @@ class Worker:
         if keep <= 0 or (not force and store.get_state(self.db, "last_backup") == today):
             return None
         folder = self.s.data_dir / "backups"
-        folder.mkdir(parents=True, exist_ok=True)
+        folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+        self._private_backups()
         dest, tmp = folder / f"taxonero-{today}.sqlite", folder / f".taxonero-{today}.tmp"
-        tmp.unlink(missing_ok=True)
-        self.db.commit()
-        self.db.execute("VACUUM INTO ?", (str(tmp),))
-        copy = sqlite3.connect(tmp)
-        for table in ("http_cache", "taxon_range"):
-            if copy.execute("SELECT 1 FROM sqlite_master WHERE name = ?", (table,)).fetchone():
-                copy.execute(f"DELETE FROM {table}")
-        copy.execute("DELETE FROM state WHERE key = 'immich'")   # the API key does not travel with backups
-        # Nor those of the added Immich accounts: kept without their key, to be entered again (Settings > Other sources).
-        row = copy.execute("SELECT value FROM state WHERE key = 'sources'").fetchone()
-        specs = json.loads(row[0] or "[]") if row else []
-        if any(x.get("key") for x in specs):
-            copy.execute("UPDATE state SET value = ? WHERE key = 'sources'",
-                         (json.dumps([{**x, "key": ""} if x.get("key") else x for x in specs]),))
-        copy.execute("DELETE FROM inferred")   # AI results waiting for the check: made again after a restore
-        copy.commit()
-        copy.execute("VACUUM")
-        copy.close()
-        tmp.replace(dest)
+        try:
+            self._write_backup(tmp)
+            tmp.replace(dest)
+        finally:
+            tmp.unlink(missing_ok=True)
         for old in sorted(folder.glob("taxonero-*.sqlite"))[:-keep]:
             old.unlink()
         store.set_state(self.db, "last_backup", today)
         log.info("backup: %s (%d KB)", dest.name, dest.stat().st_size // 1024)
         return dest
+
+    def _private_backups(self) -> None:
+        """Backups readable by their owner only, those of earlier versions included; temporary files of a backup cut
+        short deleted (they hold the API keys). A folder that belongs to someone else is left as it is."""
+        folder = self.s.data_dir / "backups"
+        if not folder.is_dir():
+            return
+        for f, fix in [*((f, Path.unlink) for f in folder.glob(".taxonero-*.tmp*")), (folder, lambda p: p.chmod(0o700)),
+                       *((f, lambda p: p.chmod(0o600)) for f in folder.glob("taxonero-*.sqlite"))]:
+            try:
+                fix(f)
+            except OSError as e:
+                log.warning("backups readable by others, permissions not changed: %s", e)
+
+    def _write_backup(self, tmp: Path) -> None:
+        """Copy of the database in tmp, without the API keys nor the caches."""
+        os.close(os.open(tmp, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))   # before SQLite, which would follow the umask
+        self.db.commit()
+        self.db.execute("VACUUM INTO ?", (str(tmp),))
+        with closing(sqlite3.connect(tmp)) as copy:
+            for table in ("http_cache", "taxon_range"):
+                if copy.execute("SELECT 1 FROM sqlite_master WHERE name = ?", (table,)).fetchone():
+                    copy.execute(f"DELETE FROM {table}")
+            copy.execute("DELETE FROM state WHERE key = 'immich'")   # the API key does not travel with backups
+            # Nor those of the added Immich accounts: kept without their key, to be entered again (Settings > Other sources).
+            row = copy.execute("SELECT value FROM state WHERE key = 'sources'").fetchone()
+            specs = json.loads(row[0] or "[]") if row else []
+            if any(x.get("key") for x in specs):
+                copy.execute("UPDATE state SET value = ? WHERE key = 'sources'",
+                             (json.dumps([{**x, "key": ""} if x.get("key") else x for x in specs]),))
+            copy.execute("DELETE FROM inferred")   # AI results waiting for the check: made again after a restore
+            copy.commit()
+            copy.execute("VACUUM")
 
     def _checkpoint(self) -> None:
         """Safe stopping point of the cycle (nothing half written): Interrupted if a setting is waiting (_idle). Reaching a

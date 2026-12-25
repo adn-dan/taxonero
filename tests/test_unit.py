@@ -1,3 +1,4 @@
+import os
 import sys
 import time
 from datetime import datetime
@@ -4092,4 +4093,39 @@ def test_old_record_is_shown_without_network(tmp_path, monkeypatch):
     monkeypatch.setattr(Taxonomy, "match", down)
     with pytest.raises(httpx.ConnectError):
         w.refresh_taxa()
+    w.client.close()
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX permissions")
+def test_backups_are_private_from_the_start(tmp_path, monkeypatch):
+    """Backup folder 700 and files 600, the temporary file too: it holds the API keys until they are removed. Those of
+    earlier versions are fixed, and a temporary file left by a crash is deleted."""
+    import sqlite3
+    folder = tmp_path / "backups"
+    folder.mkdir(mode=0o755)
+    old, left = folder / "taxonero-2020-01-01.sqlite", folder / ".taxonero-2020-01-02.tmp"
+    for f in (old, left):
+        f.write_bytes(b"")
+        f.chmod(0o644)
+    mode = lambda p: oct(p.stat().st_mode & 0o777)
+    before = os.umask(0o022)
+    try:
+        s, w = _local_worker(tmp_path, backup_keep=3)
+        assert mode(folder) == "0o700" and mode(old) == "0o600" and not left.exists()   # at start, before any backup
+        seen, real = [], sqlite3.connect
+
+        def connect(path, *a, **k):
+            if str(path).endswith(".tmp"):
+                seen.append(mode(path))
+            return real(path, *a, **k)
+        monkeypatch.setattr("taxonero.worker.sqlite3.connect", connect)
+        dest = w.backup(force=True)
+        assert seen == ["0o600"] and mode(dest) == "0o600"
+        # Failure halfway: nothing left behind.
+        monkeypatch.setattr("taxonero.worker.sqlite3.connect", lambda *a, **k: (_ for _ in ()).throw(OSError("disk full")))
+        with pytest.raises(OSError):
+            w.backup(force=True)
+        assert sorted(p.name for p in folder.iterdir()) == [old.name, dest.name]
+    finally:
+        os.umask(before)
     w.client.close()
