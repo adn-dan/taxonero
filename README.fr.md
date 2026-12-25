@@ -576,8 +576,12 @@ PYTHONPATH=src .venv/bin/python dev/screenshots.py   # captures du README et leu
 .venv/bin/python dev/fetch_domestic.py      # animaux domestiques (toujours les mêmes observations)
 ./dev/upload.sh
 .venv/bin/playwright install firefox        # navigateur des tests d'interface
-.venv/bin/pytest                            # unitaires, API, intégration et interface contre l'Immich de dev
+.venv/bin/pytest                            # unitaires, API et interface, sur un Immich en mémoire et une photothèque inventée
+TAXONERO_TEST_DEV=1 .venv/bin/pytest        # les mêmes contre l'Immich de dev et data/dev/taxonero.sqlite
+.venv/bin/ruff check                        # mêmes règles que le workflow GitHub
 ```
+
+Les tests demandent ExifTool, mais ni l'Immich de dev, ni les modèles d'IA, ni le réseau.
 
 Interface : `static/index.html` (structure), `static/app.css`, et `static/js/*.js`, des scripts classiques
 chargés dans l'ordre (pas de build) : `core.js` (langue, navigation, synchronisation), un fichier par page,
@@ -589,7 +593,7 @@ vues Grille et Arbre, fiche latérale, identification avec carte.
 compare les modes d'OWLv2 (voir *Matériel de calcul*).
 
 Avant de mettre à jour Immich en prod : lancer l'Immich de dev à la nouvelle version
-(`IMMICH_VERSION=vX.Y.Z`) et rejouer `pytest`. Si tout passe, ajouter la version à
+(`IMMICH_VERSION=vX.Y.Z`) et rejouer `TAXONERO_TEST_DEV=1 pytest`. Si tout passe, ajouter la version à
 `TESTED_VERSIONS` dans `immich/contract.py`.
 
 ## Limites connues

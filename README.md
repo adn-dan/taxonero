@@ -562,8 +562,12 @@ PYTHONPATH=src .venv/bin/python dev/screenshots.py   # README screenshots and th
 .venv/bin/python dev/fetch_domestic.py      # domestic animals (always the same observations)
 ./dev/upload.sh
 .venv/bin/playwright install firefox        # browser for the interface tests
-.venv/bin/pytest                            # unit, API, integration and interface tests against the dev Immich
+.venv/bin/pytest                            # unit, API and interface tests, on an Immich in memory and a made-up library
+TAXONERO_TEST_DEV=1 .venv/bin/pytest        # the same against the dev Immich and data/dev/taxonero.sqlite
+.venv/bin/ruff check                        # same rules as the GitHub workflow
 ```
+
+The tests need ExifTool, but neither the dev Immich, nor the AI models, nor the network.
 
 Interface: `static/index.html` (structure), `static/app.css`, and `static/js/*.js`, plain scripts loaded
 in order (no build step): `core.js` (language, navigation, sync), one file per page, then `main.js`, the
@@ -575,7 +579,7 @@ identification with map, Immich connection.
 OWLv2 modes (see *Compute hardware*).
 
 Before upgrading Immich in production: start the dev Immich at the new version (`IMMICH_VERSION=vX.Y.Z`)
-and run `pytest` again. If everything passes, add the version to `TESTED_VERSIONS` in
+and run `TAXONERO_TEST_DEV=1 pytest` again. If everything passes, add the version to `TESTED_VERSIONS` in
 `immich/contract.py`.
 
 ## Known limitations

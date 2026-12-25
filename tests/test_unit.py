@@ -1058,7 +1058,6 @@ def test_local_folder_source_end_to_end(tmp_path, gps_photo):
     XMP file next to the photo, and removed when the detection is rejected. The photo is never modified."""
     import json
     import shutil
-    from pathlib import Path
     from taxonero import store
     from taxonero.config import Settings
     from taxonero.pipeline import Analysis, Box, Candidate, Decision
@@ -1176,7 +1175,6 @@ def test_darktable_source(tmp_path, gps_photo):
     """darktable: photos of library.db (database never modified), sidecars photo.jpg.xmp and photo_01.jpg.xmp of a
     duplicate, darktablerc settings checked."""
     import shutil
-    from pathlib import Path
     from taxonero.sources.darktable import Darktable
     src_photo = gps_photo
     photos = tmp_path / "photos"
@@ -1206,7 +1204,6 @@ def test_lightroom_source(tmp_path, gps_photo):
     photo.jpg.xmp for a JPEG (reported: Lightroom does not read it), catalog locked by an open Lightroom."""
     import shutil
     import sqlite3
-    from pathlib import Path
     from taxonero.sources.lightroom import CatalogLocked, Lightroom
     src_photo = gps_photo
     photos = tmp_path / "Photos"
@@ -1239,7 +1236,6 @@ def test_rawtherapee_and_rapidraw_sources(tmp_path, gps_photo):
     existing photo.XMP), sync read in settings.json."""
     import json
     import shutil
-    from pathlib import Path
     from taxonero.sources.rapidraw import RapidRaw
     from taxonero.sources.rawtherapee import RawTherapee
     src_photo = gps_photo
@@ -2996,7 +2992,7 @@ def test_area_search_refused_for_load_falls_back_then_retries(monkeypatch):
     """GBIF busy (429) on the heavy area search: the per-taxon searches answer (same counts, the analysis goes on),
     the area is not asked again for GROUPED_COOLDOWN, then it is."""
     import httpx
-    from taxonero import store, taxonomy
+    from taxonero import store
     from taxonero.taxonomy import Taxonomy
     monkeypatch.setattr("time.sleep", lambda s: None)
     busy = [True]
@@ -3091,7 +3087,6 @@ def test_two_folders_as_two_sources(tmp_path, gps_photo):
     its photos, adding it again brings them back with their reviews, and a restart reopens it."""
     import json
     import shutil
-    from pathlib import Path
     from taxonero import store
     from taxonero.config import Settings
     from taxonero.pipeline import Analysis, Box, Candidate, Decision

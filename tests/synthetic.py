@@ -1,11 +1,9 @@
 """Small made-up library for the tests: photos (served by fake_immich.py), their detections in every state, and the GBIF
 answers about the species they show. No network, no real photo."""
 
-import io
 import json
 import re
 import shutil
-import sqlite3
 import subprocess
 import time
 import uuid

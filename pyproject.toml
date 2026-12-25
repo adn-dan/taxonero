@@ -28,7 +28,7 @@ cpu = ["onnxruntime>=1.18"]
 # Desktop edition: application window (taxonero desktop); on Linux with Qt (PyQt6 and its WebEngine).
 # macOS: Apple Photos source, read with osxphotos (its library) and written through Photos with photoscript (AppleScript).
 desktop = ["pywebview>=6.1", "pywebview[qt]>=6.1; sys_platform == 'linux'", "osxphotos>=0.78; sys_platform == 'darwin'"]
-dev = ["pytest>=8", "playwright>=1.48"]   # browser tests: then "playwright install firefox"
+dev = ["pytest>=8", "playwright>=1.48", "ruff>=0.17"]   # browser tests: then "playwright install firefox"
 
 [project.scripts]
 taxonero = "taxonero.__main__:main"
@@ -42,3 +42,11 @@ taxonero = ["static/*", "static/**/*", "rtdetr/configs/**/*.yml", "rtdetr/LICENS
 [tool.pytest.ini_options]
 pythonpath = ["src"]
 testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 140
+extend-exclude = ["src/taxonero/rtdetr", "dev/data"]   # rtdetr: third-party code, kept as published
+
+[tool.ruff.lint]
+# Few rules, only those that point at real mistakes: syntax, undefined or unused names, shared default values.
+select = ["E9", "F", "B006", "B023"]
