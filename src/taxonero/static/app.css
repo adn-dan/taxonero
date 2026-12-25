@@ -245,8 +245,8 @@ details.names summary:hover { color: var(--ink-2); }
 .badges { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 10px; }
 .badge2 { font-size: 12px; padding: 3px 10px; border-radius: 999px; background: var(--surface-2); color: var(--ink-2); display: inline-flex; align-items: center; gap: 4px; }
 .badge2 svg { width: 14px; height: 14px; fill: currentColor; }
-.badge2.ok { background: color-mix(in srgb, var(--ok) 16%, transparent); color: var(--ok); }
-.badge2.pending { background: color-mix(in srgb, var(--warn) 16%, transparent); color: var(--warn); }
+.badge2.ok { background: color-mix(in srgb, var(--ok) 16%, transparent); color: color-mix(in srgb, var(--ok) 75%, var(--ink)); }
+.badge2.pending { background: color-mix(in srgb, var(--warn) 16%, transparent); color: color-mix(in srgb, var(--warn) 75%, var(--ink)); }
 .links { display: flex; gap: 8px; margin-top: 12px; flex-wrap: wrap; }
 .links .btn { padding: 5px 12px; font-size: 13px; }
 .sectit { font-size: 11px; font-weight: 500; color: var(--muted); text-transform: uppercase; letter-spacing: .07em; margin: 0 0 8px; }
@@ -395,8 +395,8 @@ b.unranked { font-weight: 400; font-style: italic; color: var(--muted); }
 .tleaf div { display: flex; flex-direction: column; line-height: 1.25; font-size: 12px; min-width: 0; }
 .tleaf b { font-size: 13px; font-weight: 500; } .tleaf i, .tleaf small { color: var(--muted); }
 .iucn { font-size: 10px; font-weight: 600; padding: 1px 6px; border-radius: 999px; color: #fff; }
-.iucn.CRITICALLY_ENDANGERED { background: #c0392b; } .iucn.ENDANGERED { background: #e67e22; } .iucn.VULNERABLE { background: #b7950b; }
-.iucn.NEAR_THREATENED { background: #7f8c8d; } .iucn.LEAST_CONCERN, .iucn.NOT_EVALUATED, .iucn.DATA_DEFICIENT { display: none; }
+.iucn.CRITICALLY_ENDANGERED { background: #c0392b; } .iucn.ENDANGERED { background: #b45309; } .iucn.VULNERABLE { background: #856a00; }
+.iucn.NEAR_THREATENED { background: #5f6b6c; } .iucn.LEAST_CONCERN, .iucn.NOT_EVALUATED, .iucn.DATA_DEFICIENT { display: none; }
 .filters { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 16px; }
 .filters .count { color: var(--muted); font-size: 13px; margin-right: auto; }
 

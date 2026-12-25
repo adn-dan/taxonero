@@ -1335,3 +1335,25 @@ def test_species_figures_and_ranks_on_a_touch_screen(page):
     assert min(got["heights"]) >= 40, got["heights"]
 
 
+CONTRAST = """el => { const cv = document.createElement('canvas'); cv.width = cv.height = 1; const cx = cv.getContext('2d', { willReadFrequently: true });
+    const chain = []; for (let e = el; e; e = e.parentElement) chain.unshift(getComputedStyle(e).backgroundColor);
+    cx.fillStyle = '#fff'; cx.fillRect(0, 0, 1, 1); chain.forEach(c => { cx.fillStyle = c; cx.fillRect(0, 0, 1, 1); });
+    const px = () => [...cx.getImageData(0, 0, 1, 1).data].slice(0, 3).map(v => { v /= 255; return v <= .03928 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4; });
+    const L = c => .2126 * c[0] + .7152 * c[1] + .0722 * c[2], b = L(px());
+    cx.fillStyle = getComputedStyle(el).color; cx.fillRect(0, 0, 1, 1); const f = L(px());
+    return (Math.max(b, f) + .05) / (Math.min(b, f) + .05); }"""
+
+
+@pytest.mark.parametrize("scheme", ["light", "dark"])
+def test_badges_are_readable(page, scheme):
+    page.emulate_media(color_scheme=scheme)
+    low = {}
+    for cls in ("iucn VULNERABLE", "iucn ENDANGERED", "iucn CRITICALLY_ENDANGERED", "iucn NEAR_THREATENED", "badge2 pending", "badge2 ok", "badge2"):
+        page.evaluate("c => { const b = document.createElement('span'); b.id = 'probe'; b.className = c; b.textContent = 'x'; const d = document.createElement('div'); d.className = 'card'; d.append(b); $('main').prepend(d); }", cls)
+        ratio = page.eval_on_selector("#probe", CONTRAST)
+        page.evaluate("$('#probe').parentElement.remove()")
+        if ratio < 4.5:
+            low[cls] = round(ratio, 2)
+    assert not low
+
+
