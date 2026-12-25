@@ -1,5 +1,6 @@
 # Ready-to-use images on GHCR (ghcr.io/<owner>/taxonero:<version>-<variant>, and latest-<variant>),
-# built at every vX.Y.Z tag:
+# built at every version tag; latest only moves at a stable one (vX.Y.Z), never for a pre-release (v1.2.3-rc1) nor for a
+# manual run. Manual run on a branch: the images are built, to check them, but not published. Variants:
 #   cpu (x86 and ARM: Raspberry Pi 5, ARM NAS, Ampere servers), cuda12, cuda13 (NVIDIA), rocm (AMD), xpu (Intel).
 # rocm: PyTorch for AMD weighs 14 GB installed; the build may run out of space on GitHub machines,
 # its failure does not prevent the publication of the other images.
@@ -36,20 +37,28 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
+      - id: version
+        run: |
+          stable=false
+          if [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF" =~ ^refs/tags/v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then stable=true; fi
+          echo "stable=$stable" >> "$GITHUB_OUTPUT"
       - id: meta
         uses: docker/metadata-action@c299e40c65443455700f0fdfc63efafe5b349051  # v5
         with:
           images: ghcr.io/${{ github.repository_owner }}/taxonero
-          flavor: suffix=-${{ matrix.gpu }},onlatest=true
+          # latest=false: by default, the action adds it by itself to any stable version, manual runs included.
+          flavor: |
+            latest=false
+            suffix=-${{ matrix.gpu }}
           tags: |
             type=semver,pattern={{version}}
-            type=raw,value=latest
+            type=raw,value=latest,enable=${{ steps.version.outputs.stable }}
       - uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8  # v6
         with:
           context: .
           build-args: GPU=${{ matrix.gpu }}
           platforms: ${{ matrix.gpu == 'cpu' && 'linux/amd64,linux/arm64' || 'linux/amd64' }}
-          push: true
+          push: ${{ github.ref_type == 'tag' }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           # GitHub cache limited to 10 GB per repository: not for rocm, which would fill it on its own.

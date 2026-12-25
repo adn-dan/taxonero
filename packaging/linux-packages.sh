@@ -8,6 +8,7 @@
 # appimagetool and the AppImage runtime are downloaded at a pinned version, checksums verified.
 set -eu
 bin=$1; version=$2; out=$3
+pkg_version=$(printf %s "$version" | tr - '~')   # pre-release (1.2.3-rc1): refused by rpm with "-", and "~" sorts before 1.2.3
 here=$(cd "$(dirname "$0")" && pwd)
 arch=$(uname -m)
 case "$arch" in
@@ -38,7 +39,7 @@ cp -a "$root/." "$work/deb/"
 mkdir -p "$work/deb/DEBIAN"
 cat > "$work/deb/DEBIAN/control" <<EOF
 Package: taxonero
-Version: $version
+Version: $pkg_version
 Architecture: $deb_arch
 Maintainer: $maintainer
 Section: graphics
@@ -56,7 +57,7 @@ dpkg-deb --root-owner-group --build "$work/deb" "$out/taxonero_${version}_${deb_
 mkdir -p "$work/rpm/SPECS"
 cat > "$work/rpm/SPECS/taxonero.spec" <<EOF
 Name: taxonero
-Version: $version
+Version: $pkg_version
 Release: 1
 Summary: $summary
 License: AGPL-3.0-only
@@ -83,7 +84,7 @@ EOF
 # PyInstaller launcher: do not touch it (strip or build-id would break it).
 rpmbuild -bb --quiet --define "_topdir $work/rpm" --define "_build_id_links none" \
   --define "__brp_strip /bin/true" --define "__os_install_post %{nil}" "$work/rpm/SPECS/taxonero.spec"
-cp "$work/rpm/RPMS/$arch/taxonero-$version-1.$arch.rpm" "$out/"
+cp "$work/rpm/RPMS/$arch/taxonero-$pkg_version-1.$arch.rpm" "$out/taxonero-$version-1.$arch.rpm"
 
 # AppImage
 tool_sha=$(case "$arch" in x86_64) echo ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0 ;;
