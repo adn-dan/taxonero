@@ -4560,3 +4560,24 @@ def test_log_masks_the_keys_of_added_sources(tmp_path):
         buf.emit(logging.LogRecord("x", logging.ERROR, "", 1, f"refused with {key}", (), None))
     text = (tmp_path / logbuffer.FILENAME).read_text() + json.dumps(buf.read())
     assert "second-account-key" not in text and "key-just-typed" not in text and "refused with ***" in text
+def test_article_unreachable_is_not_a_missing_page(tmp_path, monkeypatch):
+    import httpx
+    from taxonero import store
+    from taxonero.taxonomy import Taxonomy
+    s, w = _local_worker(tmp_path)
+
+    def down(self, url, *a, **k):
+        raise httpx.ConnectError("no network")
+    monkeypatch.setattr(Taxonomy, "_fetch", down)
+    new = {"scientific_name": "Vulpes vulpes", "rank": "species", "lineage": {}, "vernacular": {}}
+    store.save_taxon(w.db, 1, json.dumps({**new, "wikipedia": {"en": "https://en.wikipedia.org/wiki/Red_fox"}, "v": 99}))
+    store.save_taxon(w.db, 2, json.dumps({**new, "wikipedia": {}, "v": 99}))
+    store.save_taxon(w.db, 3, json.dumps({**new, "wikipedia": {}}))        # articles not looked for yet: nothing known
+    w.db.commit()
+    monkeypatch.setattr(Taxonomy, "articles_stale", staticmethod(lambda t: t.get("v") != 99))
+    with _web(s, w) as web:
+        got = {k: web.get(f"/api/wiki/{k}") for k in (1, 2, 3)}
+    assert {k: (r.status_code, r.json()["detail"]["code"]) for k, r in got.items()} == {
+        1: (502, "wiki_unavailable"), 2: (404, "no_page"), 3: (502, "wiki_unavailable")}
+
+

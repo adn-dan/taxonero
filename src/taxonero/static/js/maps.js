@@ -16,7 +16,13 @@ async function openWiki(key, src) {
       ${a.thumbnail && W.src === 'wikipedia' ? `<img class="hero" src="${esc(a.thumbnail)}" alt="">` : ''}
       ${a.html || `<p><i>${t('wiki.no_text')}</i></p>`}`;
     $('#wikibody').scrollTop = 0;
-  } catch (e) { $('#wikibody').innerHTML = `<div class="empty">${t('wiki.no_page', { site: label })}</div>`; }
+  } catch (e) { wikiError($('#wikibody'), e, label, () => openWiki(key)); }
+}
+/* No article for this taxon, or no answer: only the second one is worth trying again. */
+function wikiError(body, e, site, retry) {
+  if (e.code === 'no_page') { body.innerHTML = `<div class="empty">${t('wiki.no_page', { site })}</div>`; return; }
+  body.innerHTML = `<div class="empty" role="alert">${t('wiki.unavailable', { site })}<br><button class="btn" data-retry>${t('common.retry')}</button></div>`;
+  body.querySelector('[data-retry]').onclick = retry;
 }
 function closeWiki() { $('#wiki').classList.remove('on'); }
 $$('#wiki .wbar .chip').forEach(b => b.onclick = () => openWiki(W.key, b.dataset.src));

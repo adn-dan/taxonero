@@ -129,7 +129,7 @@ async function loadPanelWiki(P) {
       ${a.thumbnail && P.wsrc === 'wikipedia' ? `<img class="hero" src="${esc(a.thumbnail)}" alt="">` : ''}
       ${a.html || `<p><i>${t('wiki.no_text')}</i></p>`}`;
     body.scrollTop = 0;
-  } catch (e) { if (P.key === key) body.innerHTML = `<div class="empty">${t('wiki.no_page', { site: label })}</div>`; }
+  } catch (e) { if (P.key === key) wikiError(body, e, label, () => loadPanelWiki(P)); }
 }
 /* pts: photos to place on the map ({lat, lon}, with asset_id for the preview, or img: local image). */
 async function drawRangeMap(P, pts) {
@@ -143,7 +143,11 @@ async function drawRangeMap(P, pts) {
     if (req !== P.mapReq || m !== P.map) return;
     rl.addTo(m);
     legend.innerHTML = rl.cells ? `<div class="maplegend inline">${rangeLegend(rl.breaks, rl.max)}</div>` : t('map.no_obs');
-  } catch (e) { if (req === P.mapReq) legend.textContent = t('map.unavailable'); }
+  } catch (e) {
+    if (req !== P.mapReq) return;
+    legend.innerHTML = `<span role="alert">${t('map.unavailable')}</span> <button class="linkbtn" data-retry>${t('common.retry')}</button>`;
+    legend.querySelector('[data-retry]').onclick = () => { legend.textContent = t('common.loading'); drawRangeMap(P, pts); };
+  }
   pts.forEach(a => L.circleMarker([a.lat, a.lon], photoIcon(true))
     .bindPopup(`<img src="${a.img || `/api/thumb/${a.asset_id}?size=thumbnail`}" style="width:170px;border-radius:8px">${a.asset_id ? `<br>${esc([a.city, a.country].filter(Boolean).join(', '))}` : ''}`).addTo(m));
   setTimeout(() => { if (P.map === m && m.getContainer().isConnected) m.invalidateSize(); }, 60);   // map still shown

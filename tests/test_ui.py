@@ -1357,3 +1357,30 @@ def test_badges_are_readable(page, scheme):
     assert not low
 
 
+def test_article_missing_or_unreachable(page):
+    """No page on Wikipedia, or no answer: two different messages, and the second one can be tried again."""
+    answer = {"status": 502, "json": {"detail": {"code": "wiki_unavailable", "message": "Wikipedia unreachable"}}}
+    page.route("**/api/wiki/**", lambda r: r.fulfill(**answer))
+    page.route("**/api/range/**", lambda r: r.fulfill(status=502, json={"detail": {"code": "range_unavailable", "message": "GBIF unreachable"}}))
+    _go(page, "#species/5219243")
+    page.wait_for_selector("#spwbody [data-retry]")
+    no_page = page.evaluate("t('wiki.no_page', { site: t('wiki.wikipedia') })")
+    assert no_page not in page.inner_text("#spwbody")
+    page.wait_for_selector("#splegend [data-retry]")
+    answer.update(status=404, json={"detail": {"code": "no_page", "message": "no page"}})
+    page.click("#spwbody [data-retry]")
+    page.wait_for_function("m => $('#spwbody').textContent.includes(m)", arg=no_page)
+    assert page.locator("#spwbody [data-retry]").count() == 0
+    # Side panel of the viewer: same rule.
+    answer.update(status=502, json={"detail": {"code": "wiki_unavailable", "message": "x"}})
+    page.evaluate("openWiki(5219243, 'wikipedia')")
+    page.wait_for_selector("#wikibody [data-retry]")
+    # Map: tried again, and drawn.
+    page.unroute("**/api/range/**")
+    page.route("**/api/range/**", lambda r: r.fulfill(json={"z": 0, "tile": 4096, "hex": 10, "tiles": {"0": 0}, "cells": []}))
+    page.evaluate("closeWiki()")
+    page.click("#splegend [data-retry]")
+    page.wait_for_function("$('#splegend').textContent.includes(t('map.no_obs'))")
+    assert not page.errors, page.errors
+
+

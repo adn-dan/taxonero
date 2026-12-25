@@ -7,6 +7,7 @@ import json
 import logging
 import threading
 
+import httpx
 from fastapi import Depends, HTTPException
 from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel
@@ -44,8 +45,10 @@ def register(app, c) -> None:
                 t = tx.refresh_articles({**t, "gbif_key": key})
                 store.save_taxon(db, key, json.dumps(t, ensure_ascii=False))
                 db.commit()
-            except Exception:
+            except Exception as e:
                 log.debug("articles unavailable for %s", key, exc_info=True)
+                if not t.get("wikipedia") and not t.get("wikispecies"):   # not known, rather than none
+                    fail(502, "wiki_unavailable", f"Wikidata unreachable: {type(e).__name__}")
         if src == "wikispecies":
             url = t.get("wikispecies")
         else:
@@ -53,7 +56,10 @@ def register(app, c) -> None:
             url = links.get(lang) or links.get(s.names_lang) or next(iter(links.values()), None)
         if not url:
             fail(404, "no_page", "no page for this taxon")
-        a = wiki.article(tx, url)
+        try:
+            a = wiki.article(tx, url)
+        except (httpx.HTTPError, ValueError) as e:
+            fail(502, "wiki_unavailable", f"article unreachable: {type(e).__name__}")
         a["languages"] = sorted(t.get("wikipedia", {}))
         # Language actually served (fallback if the article does not exist in the requested language): the menu shows it.
         a["lang"] = next((k for k, v in t.get("wikipedia", {}).items() if v == url), None)

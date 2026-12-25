@@ -6,7 +6,7 @@ const api = async (path, opt = {}) => {
     const t = await r.text(); console.warn(t);
     let m = t; try { m = JSON.parse(t).detail ?? t; } catch (e) {}
     // Server error with a code: translated (the server's English text as a fallback).
-    throw new Error(m?.code ? tOr(`err.${m.code}`, m.message, m) : typeof m === 'string' ? m : JSON.stringify(m));
+    throw Object.assign(new Error(m?.code ? tOr(`err.${m.code}`, m.message, m) : typeof m === 'string' ? m : JSON.stringify(m)), { code: m?.code });
   }
   return r.json();
 };
