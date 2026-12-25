@@ -424,6 +424,10 @@ Formats : JPEG, PNG, WebP, TIFF, HEIC et RAW (aperçu intégré par l'appareil).
 reconnaissance des personnes (`SKIP_PEOPLE` sans effet). Le dossier doit être accessible en écriture à
 l'utilisateur du conteneur ; avec `DRY_RUN=true`, rien n'est écrit.
 
+Les mots-clés déjà présents dans le fichier XMP quand un tag est posé pour la première fois sont les tiens : ils
+restent quand le tag est retiré. Pour les tags posés par la version 0.5.6 et les précédentes, cette information
+n'existe pas : un mot-clé à toi identique au dernier niveau d'un tel tag (`Parus major`) est encore retiré avec lui.
+
 ```yaml
     volumes:
       - ./data:/data

@@ -1117,6 +1117,92 @@ def test_local_folder_source_end_to_end(tmp_path, gps_photo):
     w.client.close()
 
 
+def _keyword_source(tmp_path, *photos):
+    """Folder source with these photos (name of the photo -> keywords already in its XMP file), and its reader."""
+    from taxonero.sources.exiftool import ExifTool
+    from taxonero.sources.local import LocalFolder
+    from PIL import Image
+    root = tmp_path / "photos"
+    root.mkdir()
+    et = ExifTool()
+    for name in photos:
+        Image.new("RGB", (32, 24)).save(root / name)
+    (tmp_path / "data").mkdir()
+    src = LocalFolder(root, tmp_path / "data", dry_run=False)
+    list(src.iter_assets())
+
+    def keywords(name="a.jpg"):
+        got = (et.read([str(root / f"{name}.xmp")], ["XMP-dc:Subject", "XMP-lr:HierarchicalSubject"]) or [{}])[0]
+        return [[v] if isinstance(v, str) else v for v in (got.get("Subject") or [], got.get("HierarchicalSubject") or [])]
+    return src, et, root, keywords
+
+
+TIT = "Nature/Aves/Paridae/Parus major"
+
+
+def test_keywords_of_the_user_survive_tag_and_untag(tmp_path):
+    """A keyword already in the XMP file is the user's: setting then removing the tag leaves the file as it was, even
+    when Taxonero writes several times (repair, daily check)."""
+    src, et, root, keywords = _keyword_source(tmp_path, "a.jpg", "b.jpg")
+    side, aid = root / "a.jpg.xmp", src.asset_id("a.jpg")
+    et.write(str(side), ["-XMP-dc:Subject=Parus major", "-XMP-dc:Subject=jardin", "-XMP-lr:HierarchicalSubject=Lieux|jardin"])
+    before = keywords()
+    assert before == [["Parus major", "jardin"], ["Lieux|jardin"]]
+    src.bulk_tag([TIT], [aid])
+    assert keywords() == [["Parus major", "jardin"], ["Lieux|jardin", "Nature|Aves|Paridae|Parus major"]]
+    src.bulk_tag([TIT], [aid])                             # written again: still the user's keyword
+    src.untag_assets(TIT, [aid])
+    assert keywords() == before
+    # no keyword before: Taxonero's own, written twice, does not pass for one of the user
+    other = src.asset_id("b.jpg")
+    src.bulk_tag([TIT], [other])
+    src.bulk_tag([TIT], [other])
+    assert keywords("b.jpg") == [["Parus major"], ["Nature|Aves|Paridae|Parus major"]]
+    src.untag_assets(TIT, [other])
+    assert keywords("b.jpg") == [[], []]
+    src.close()
+    et.close()
+
+
+def test_keyword_shared_by_two_tags_stays_until_the_last_one(tmp_path):
+    """Tag root changed: the new tag has the same last level as the old one, whose removal must not take it away."""
+    src, et, _, keywords = _keyword_source(tmp_path, "a.jpg")
+    aid, renamed = src.asset_id("a.jpg"), TIT.replace("Nature", "Animals")
+    src.bulk_tag([TIT], [aid])
+    src.bulk_tag([renamed], [aid])
+    src.untag_assets(TIT, [aid])
+    assert keywords() == [["Parus major"], ["Animals|Aves|Paridae|Parus major"]]
+    src.untag_assets(renamed, [aid])                       # was Taxonero's from the start
+    assert keywords() == [[], []]
+    src.close()
+    et.close()
+
+
+def test_keywords_written_before_their_origin_was_recorded(tmp_path):
+    """Database of 0.5.6: nothing says whether "Parus major" was there before the tag. It is removed as before, while a
+    tag set from now on respects the keywords found."""
+    import sqlite3
+    src, et, root, keywords = _keyword_source(tmp_path, "a.jpg")
+    aid = src.asset_id("a.jpg")
+    src.close()
+    db = sqlite3.connect(tmp_path / "data" / "local-source.sqlite")
+    db.execute("DROP TABLE IF EXISTS user_keyword")        # as 0.5.6 leaves it
+    db.execute("INSERT INTO tag_asset VALUES (?, ?)", (TIT, aid))
+    db.commit()
+    db.close()
+    et.write(str(root / "a.jpg.xmp"), ["-XMP-dc:Subject=Parus major", "-XMP-dc:Subject=Turdus merula",
+                                       "-XMP-lr:HierarchicalSubject=Nature|Aves|Paridae|Parus major"])
+    from taxonero.sources.local import LocalFolder
+    src = LocalFolder(root, tmp_path / "data", dry_run=False)
+    blackbird = "Nature/Aves/Turdidae/Turdus merula"
+    src.bulk_tag([TIT, blackbird], [aid])
+    src.untag_assets(TIT, [aid])
+    src.untag_assets(blackbird, [aid])
+    assert keywords() == [["Turdus merula"], []]
+    src.close()
+    et.close()
+
+
 def _darktable_library(path, images):
     """library.db reduced to the tables read (film_rolls, images): [(folder, file, version)]."""
     import sqlite3

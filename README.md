@@ -415,6 +415,10 @@ and `photo.jpg.xmp` for the rest. Formats: JPEG, PNG, WebP, TIFF, HEIC and RAW (
 videos and no face recognition (`SKIP_PEOPLE` has no effect). The folder must be writable by the container
 user; with `DRY_RUN=true`, nothing is written.
 
+Keywords already in the XMP file when a tag is first set are yours: they stay when the tag is removed. For the tags
+set by version 0.5.6 and earlier, this was not recorded: a keyword of yours identical to the last level of such a tag
+(`Parus major`) is still removed with it.
+
 ```yaml
     volumes:
       - ./data:/data

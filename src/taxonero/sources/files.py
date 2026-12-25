@@ -36,6 +36,7 @@ IMAGE_EXT = {"jpg", "jpeg", "png", "webp", "tif", "tiff", "heic", "heif"} | RAW_
 READ_TAGS = ["DateTimeOriginal", "CreateDate", "GPSLatitude", "GPSLongitude", "Make", "Model", "LensModel",
              "ImageWidth", "ImageHeight", "Orientation"]
 SIZES = {"thumbnail": 250, "preview": 1440}   # short side, like Immich thumbnails and previews
+KEYWORD_FIELDS = ("lr:HierarchicalSubject", "dc:Subject")   # XMP fields of a tag: the whole of it, its last level
 NAMESPACE = uuid.UUID("6f1c2b8e-6a7d-4a43-9d8e-4f3e5c2a1b90")
 
 try:   # HEIC (iPhone): optional plugin
@@ -118,6 +119,10 @@ class FileSource:
             CREATE TABLE IF NOT EXISTS file (asset_id TEXT PRIMARY KEY, path TEXT UNIQUE, size INTEGER, mtime INTEGER, meta TEXT);
             CREATE TABLE IF NOT EXISTS tag (value TEXT PRIMARY KEY);
             CREATE TABLE IF NOT EXISTS tag_asset (value TEXT, asset_id TEXT, PRIMARY KEY (value, asset_id));
+            -- Keywords found in an XMP file (its name) when a tag was first set on the photo: the user's, never removed.
+            -- Tags set by 0.5.6 and earlier have none: whose keyword it was is unknown, it is removed with the tag.
+            CREATE TABLE IF NOT EXISTS user_keyword (asset_id TEXT, sidecar TEXT, field TEXT, value TEXT,
+                                                     PRIMARY KEY (asset_id, sidecar, field, value));
         """)
         self._lock = threading.Lock()
         self.et = ExifTool()
@@ -343,27 +348,66 @@ class FileSource:
                 self.db.commit()
         return [{"id": v, "value": v} for v in values]
 
+    def _keywords(self, side: Path) -> dict[str, list[str]]:
+        """Keywords of an XMP file, per field written here."""
+        x = (self.et.read([str(side)], [f"XMP-{f}" for f in KEYWORD_FIELDS]) or [{}])[0] if side.is_file() else {}
+        found = {f: x.get(f.partition(":")[2]) or [] for f in KEYWORD_FIELDS}
+        return {f: [str(v) for v in (vs if isinstance(vs, list) else [vs])] for f, vs in found.items()}
+
+    def _tags_of(self, asset_id: str) -> set[str]:
+        """Tags set here on the photo."""
+        with self._lock:
+            return {r["value"] for r in self.db.execute("SELECT value FROM tag_asset WHERE asset_id = ?", (asset_id,))}
+
+    def _written_as(self, values: Iterable[str]) -> set[tuple[str, str]]:
+        """(field, keyword) of each of these tags."""
+        return {pair for v in values for pair in zip(KEYWORD_FIELDS, self._xmp(v))}
+
     def bulk_tag(self, tag_ids: list[str], asset_ids: list[str]) -> None:
+        """Only the missing keywords are written. One already there while no tag of ours put it is the user's."""
+        if self.dry_run:
+            return
         for aid in asset_ids:
-            args = []
-            for v in tag_ids:
-                h, leaf = self._xmp(v)
-                args += [f"-XMP-lr:HierarchicalSubject-={escape(h)}", f"-XMP-lr:HierarchicalSubject+={escape(h)}",
-                         f"-XMP-dc:Subject-={escape(leaf)}", f"-XMP-dc:Subject+={escape(leaf)}"]   # -= then +=: no duplicate
-            self._write(aid, args)
-            if not self.dry_run:
-                with self._lock:
-                    self.db.executemany("INSERT OR IGNORE INTO tag_asset VALUES (?, ?)", [(v, aid) for v in tag_ids])
-                    self.db.commit()
+            if (p := self._path(aid)) is None:
+                raise FileNotFoundError(aid)
+            ours, todo = self._written_as(self._tags_of(aid)), []
+            wanted = sorted(self._written_as(tag_ids))
+            with self._lock:
+                for side in self._sidecars(p):
+                    there = self._keywords(side)
+                    missing = [(f, k) for f, k in wanted if k not in there[f]]
+                    todo.append((side, missing))
+                    self.db.executemany("INSERT OR IGNORE INTO user_keyword VALUES (?, ?, ?, ?)",
+                                        [(aid, side.name, f, k) for f, k in wanted if k in there[f] and (f, k) not in ours])
+                    # Removed by the user since: written again here, it is ours.
+                    self.db.executemany("DELETE FROM user_keyword WHERE asset_id = ? AND sidecar = ? AND field = ? AND value = ?",
+                                        [(aid, side.name, f, k) for f, k in missing])
+                # Before the files: interrupted in between, our own keywords must not pass for the user's at the next attempt.
+                self.db.executemany("INSERT OR IGNORE INTO tag_asset VALUES (?, ?)", [(v, aid) for v in tag_ids])
+                self.db.commit()
+            for side, missing in todo:
+                if missing:
+                    self.et.write(str(side), [f"-XMP-{f}+={escape(k)}" for f, k in missing])
 
     def untag_assets(self, tag_id: str, asset_ids: list[str]) -> None:
-        h, leaf = self._xmp(tag_id)
+        if self.dry_run:
+            return
         for aid in asset_ids:
-            self._write(aid, [f"-XMP-lr:HierarchicalSubject-={escape(h)}", f"-XMP-dc:Subject-={escape(leaf)}"])
-            if not self.dry_run:
+            if (p := self._path(aid)) is None:
+                raise FileNotFoundError(aid)
+            # The last level can be shared with another tag of the photo (tag root changed): it stays for that one.
+            remove = sorted(self._written_as([tag_id]) - self._written_as(self._tags_of(aid) - {tag_id}))
+            for side in self._sidecars(p):
                 with self._lock:
-                    self.db.execute("DELETE FROM tag_asset WHERE value = ? AND asset_id = ?", (tag_id, aid))
-                    self.db.commit()
+                    kept = {(r["field"], r["value"]) for r in self.db.execute(
+                        "SELECT field, value FROM user_keyword WHERE asset_id = ? AND sidecar = ?", (aid, side.name))}
+                if args := [f"-XMP-{f}-={escape(k)}" for f, k in remove if (f, k) not in kept]:
+                    self.et.write(str(side), args)
+            with self._lock:
+                self.db.execute("DELETE FROM tag_asset WHERE value = ? AND asset_id = ?", (tag_id, aid))
+                self.db.executemany("DELETE FROM user_keyword WHERE asset_id = ? AND field = ? AND value = ?",
+                                    [(aid, f, k) for f, k in remove])
+                self.db.commit()
 
     def count_assets_with_tag(self, tag_id: str) -> int:
         with self._lock:
