@@ -371,7 +371,7 @@ async function loadSeries(d) {
     + (n ? `<button class="btn" id="b-series">${ic('check')} ${t('series.confirm', { n })}</button>` : '');
   $('#b-series') && ($('#b-series').onclick = async () => {
     const at = here();
-    try {
+    await review(async () => {
       const res = await api(`/api/assets/${a.asset_id}/series/confirm`, { method: 'POST', body: JSON.stringify({ gbif_key: d.taxon_key }) });
       SERIES.clear();
       pushUndo({ asset: a.asset_id, batch: res.changed });
@@ -380,7 +380,7 @@ async function loadSeries(d) {
       if (V.open) drawInfo();
       loadStatus();
       setTimeout(() => nextInQueue(at), 600);
-    } catch (e) { fail(e); }
+    });
   });
   return n;
 }

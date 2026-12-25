@@ -21,7 +21,6 @@ def _served(s, w):
     """Dashboard served by uvicorn on a free port."""
     import uvicorn
     from taxonero.web import create_app
-    s, w = dev_app
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]
@@ -1201,6 +1200,43 @@ def test_second_review_waits_for_the_first(page):
     assert not page.errors, page.errors
 
 
+def test_two_quick_clicks_on_confirm(page):
+    """Slow answer: the second click sends nothing, and there is a single thing to undo."""
+    _open_pending(page)
+    undo = page.evaluate("UNDO.length")
+    page.evaluate("window.hold = '/confirm'")
+    page.dblclick("#b-ok")
+    page.wait_for_function("!!window.held")
+    page.wait_for_timeout(300)
+    writes = "sent.filter(x => x.includes('/api/detections/')).length"
+    assert page.evaluate(writes) == 1 and page.evaluate("UNDO.length") == undo   # nothing to undo before the answer
+    page.evaluate("held()")
+    page.wait_for_function(f"UNDO.length > {undo}")
+    page.wait_for_timeout(300)
+    assert page.evaluate(writes) == 1 and page.evaluate("UNDO.length") == undo + 1
+    assert not page.errors, page.errors
+
+
+def test_two_quick_clicks_on_the_series_button(page):
+    """Same thing for the button that confirms the whole series."""
+    _open_pending(page)
+    page.route("**/series?*", lambda r: r.fulfill(json={"assets": ["a", "b"], "matches": ["b"]}))
+    page.route("**/series/confirm", lambda r: r.fulfill(json={"changed": []}))
+    page.evaluate("""() => { if (!$('#series')) $('#vi-body').insertAdjacentHTML('beforeend', '<div id="series"></div>');
+        SERIES.clear(); return loadSeries(curDet()); }""")
+    page.wait_for_selector("#b-series")
+    undo = page.evaluate("UNDO.length")
+    page.evaluate("window.hold = '/series/confirm'")
+    page.dblclick("#b-series")
+    page.wait_for_function("!!window.held")
+    page.wait_for_timeout(300)
+    assert page.evaluate("sent.filter(x => x.includes('/series/confirm')).length") == 1
+    page.evaluate("held()")
+    page.wait_for_function(f"UNDO.length > {undo}")
+    page.wait_for_timeout(300)
+    assert page.evaluate("UNDO.length") == undo + 1 and not page.errors, page.errors
+
+
 # (what is started on photo A, request held back)
 LATE = {
     "refresh": ("act('confirm')", "/api/assets/"),
@@ -1311,6 +1347,8 @@ def test_photos_gone_at_once_shown_in_the_settings(page):
     page.click(".gonecard [data-gone]")
     page.wait_for_function("$('.gonecard button').disabled")
     assert sent == [{"id": "s1"}] and not page.errors, page.errors
+
+
 @pytest.mark.parametrize("deleted", [30, 40], ids=["most", "all"])
 def test_mass_deletion_confirmed_by_the_user(browser, tmp_path, deleted):
     """Real folder, files really deleted: nothing is hidden, the settings ask, and the answer hides them."""
