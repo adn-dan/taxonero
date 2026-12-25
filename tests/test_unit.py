@@ -850,6 +850,105 @@ def test_gbif_throttling_does_not_count_as_photo_failure(tmp_path):
     assert w.db.execute("SELECT fail_count FROM asset").fetchone()[0] == 0 and w.pending_analysis() == 1
 
 
+def _http_error(code, url="http://x/api/assets/a/thumbnail", text="refused"):
+    import httpx
+    req = httpx.Request("GET", url)
+    return httpx.HTTPStatusError(f"{code}", request=req, response=httpx.Response(code, text=text, request=req))
+
+
+def _image_worker(tmp_path, n, errors):
+    """Worker with n photos (p0 the most recent); errors: photo -> error of its image. Every other photo is analysed."""
+    from taxonero.config import Settings
+    from taxonero.worker import Worker
+
+    class Fake:
+        def analyze(self, *a, **k):
+            return []
+
+    w = Worker(Settings(immich_url="http://x", immich_api_key="k", data_dir=tmp_path, auto_confirm="off"), analyzer=Fake())
+
+    def thumbnail(aid, size):
+        if aid in errors:
+            raise errors[aid]
+        return b""
+    w.client.thumbnail = thumbnail
+    w.db.executemany("INSERT INTO asset (asset_id, people, taken_at) VALUES (?, 0, ?)",
+                     [(f"p{i}", f"2024-01-{28 - i:02d}T00:00:00") for i in range(n)])
+    w.db.commit()
+    state = lambda: {r[0]: (r[1], r[2] is not None, r[3] is not None)   # (failures, analysed, hidden)
+                     for r in w.db.execute("SELECT asset_id, fail_count, analyzed_at, missing_at FROM asset")}
+    return w, state
+
+
+def test_photo_whose_image_answers_5xx_does_not_block_the_others(tmp_path):
+    """Immich answers 500 for one broken photo, the most recent: it was first again at every cycle, and nothing was ever
+    analysed. It is counted once per cycle, then given up."""
+    errors = {"p0": _http_error(500)}
+    w, state = _image_worker(tmp_path, 5, errors)
+    w.analyze()
+    assert state()["p0"] == (1, False, False)
+    assert all(state()[f"p{i}"] == (0, True, False) for i in range(1, 5))
+    assert w.analyze() == 0 and state()["p0"][0] == 1      # not again in the same cycle: Immich may be restarting
+    for k in (2, 3):
+        w.new_cycle()
+        w.analyze()
+        assert state()["p0"][0] == k
+    assert w.pending_analysis() == 0                       # given up, visible in the dashboard
+
+
+def test_image_outage_suspends_the_analysis_without_counting(tmp_path):
+    from taxonero.worker import Unavailable
+    errors = {f"p{i}": _http_error(503) for i in range(6)}
+    w, state = _image_worker(tmp_path, 8, errors)
+    with pytest.raises(Unavailable):
+        w.analyze()
+    assert all(v == (0, False, False) for v in state().values())
+    # At the next cycle these photos come last: a few broken ones side by side do not hold the queue for ever.
+    w.new_cycle()
+    errors.pop("p5")
+    try:
+        w.analyze()
+    except Unavailable:
+        pass
+    assert all(state()[p] == (0, True, False) for p in ("p5", "p6", "p7"))
+    errors.clear()
+    w.new_cycle()
+    w.analyze()
+    assert all(v == (0, True, False) for v in state().values())
+
+
+@pytest.mark.parametrize("error", ["429", "network"])
+def test_throttling_or_network_cut_suspends_at_once(tmp_path, error):
+    import httpx
+    from taxonero.worker import Unavailable
+    w, state = _image_worker(tmp_path, 3, {"p0": _http_error(429) if error == "429" else httpx.ReadTimeout("cut")})
+    with pytest.raises(Unavailable):
+        w.analyze()
+    assert state()["p0"] == (0, False, False)
+
+
+@pytest.mark.parametrize("make,outage", [
+    (lambda: _http_error(503, "https://api.gbif.org/v1/occurrence/search"), True),
+    (lambda: _http_error(403, "https://api.gbif.org/v1/occurrence/search"), True),
+    (lambda: __import__("httpx").HTTPError("Wikidata: maxlag"), True),                    # raised by Taxonomy._fetch
+    (lambda: _http_error(404, "https://api.gbif.org/v1/species/12", "Not Found"), False),   # an answer, not an outage
+])
+def test_gbif_errors_never_hide_nor_blame_the_photo(tmp_path, make, outage):
+    from taxonero.worker import Unavailable
+    w, state = _image_worker(tmp_path, 1, {})
+
+    def analyze(*a, **k):
+        raise make()
+    w._analyzer.analyze = analyze
+    if outage:
+        with pytest.raises(Unavailable):
+            w.analyze()
+        assert state()["p0"] == (0, False, False)
+    else:
+        w.analyze()
+        assert state()["p0"] == (1, False, False)          # counted, but never taken for a photo deleted from Immich
+
+
 def test_rerank_prefetch_covers_sequential_path():
     """rerank prepares in parallel exactly what the normal path asks next (no extra request),
     and ignores the candidates below MIN_CANDIDATE_SCORE (at least MIN_CANDIDATES kept)."""
@@ -1688,11 +1787,31 @@ def test_sync_one_refused_photo_does_not_stop_the_others(tmp_path):
     stats = Syncer(db, im, write_gap=0, settle_seconds=0, verify_rounds=0).sync_all(full=False)
     assert stats.failed == 1 and stats.assets == 2
     assert {r[0] for r in db.execute("SELECT asset_id FROM asset_sync")} == {"a", "b"}   # "bad" will be retried
-    for code in (401, 503):   # key refused, server down: no point insisting on every photo
+    im.error = refusal(503)   # its answer alone is a 5xx: broken photo, the others go on
+    db.execute("DELETE FROM asset_sync")
+    stats = Syncer(db, im, write_gap=0, settle_seconds=0, verify_rounds=0).sync_all(full=False)
+    assert stats.failed == 1 and {r[0] for r in db.execute("SELECT asset_id FROM asset_sync")} == {"a", "b"}
+    for code in (401, 429):   # key refused, throttling: no point insisting on every photo
         im.error = refusal(code)
         db.execute("DELETE FROM asset_sync")
         with pytest.raises(httpx.HTTPStatusError):
             Syncer(db, im, write_gap=0, settle_seconds=0, verify_rounds=0).sync_all(full=False)
+
+
+def test_sync_stops_when_several_photos_in_a_row_answer_5xx(tmp_path):
+    import httpx
+    from taxonero.sync import Syncer
+    asked = []
+
+    class Down(FakeImmich):
+        def get_asset(self, aid, missing_ok=False):
+            asked.append(aid)
+            raise _http_error(502)
+
+    ids = [f"p{i}" for i in range(8)]
+    with pytest.raises(httpx.HTTPStatusError):
+        Syncer(_sync_db(tmp_path, ids), Down(ids), write_gap=0, settle_seconds=0, verify_rounds=0).sync_all(full=False)
+    assert len(asked) == 3
 
 
 def test_cycle_continues_after_a_failed_step(tmp_path):

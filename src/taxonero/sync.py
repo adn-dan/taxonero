@@ -17,7 +17,7 @@ from datetime import datetime
 import httpx
 
 from . import store
-from .immich.client import ImmichClient, is_missing, is_transient
+from .immich.client import OUTAGE_PHOTOS, ImmichClient, is_missing, is_server_error, is_transient
 
 log = logging.getLogger(__name__)
 
@@ -130,6 +130,7 @@ class Syncer:
         self.write_gap, self.settle_seconds, self.verify_rounds = write_gap, settle_seconds, verify_rounds
         self._tag_ids: dict[str, str] | None = None
         self._last_write: dict[str, float] = {}
+        self._refused: set[str] = set()   # last photos in a row answered 5xx (see _write_failed)
         self.missing: list[str] = []   # photos not found in Immich (deleted) during this pass
         self.remaining = 0             # uninstall: photos not cleaned up yet
 
@@ -282,8 +283,13 @@ class Syncer:
 
     def _write_failed(self, aid: str, e: Exception, stats: SyncStats, failed: set[str]) -> None:
         """Write refused on a photo (read-only file, 400 from Immich): the others go on, and this one,
-        never marked as synchronised, is retried at the next cycle. General outage (network, 5xx, key refused): raised."""
-        if is_transient(e) or (isinstance(e, httpx.HTTPStatusError) and e.response.status_code == 401):
+        never marked as synchronised, is retried at the next cycle. General outage (network, 429, key refused, 5xx for
+        OUTAGE_PHOTOS different photos in a row): raised."""
+        if is_server_error(e):
+            self._refused.add(aid)
+            if len(self._refused) >= OUTAGE_PHOTOS:
+                raise e
+        elif is_transient(e) or (isinstance(e, httpx.HTTPStatusError) and e.response.status_code == 401):
             raise e
         if is_missing(e):
             log.info("asset %s not found in Immich (deleted), skipped", aid)
@@ -328,6 +334,7 @@ class Syncer:
                 try:
                     if a := self._fetch(aid, stats):
                         assets.append(a)
+                    self._refused.clear()
                 except (httpx.HTTPError, RuntimeError, OSError) as e:
                     self._write_failed(aid, e, stats, failed)
             before = (stats.tags_added, stats.tags_removed, stats.descriptions)
@@ -339,6 +346,7 @@ class Syncer:
                 step()
                 try:
                     taxa[a["id"]] = self._apply_tags(a, stats)
+                    self._refused.clear()
                 except (httpx.HTTPError, RuntimeError, OSError) as e:
                     self._write_failed(a["id"], e, stats, failed)
             for a in assets:
@@ -352,6 +360,7 @@ class Syncer:
                         fresh = self.client.get_asset(a["id"]) if a["id"] in self._last_write else a
                         self._apply_description(fresh, taxa[a["id"]], stats)
                     self._mark_synced(a["id"])
+                    self._refused.clear()
                 except (httpx.HTTPError, RuntimeError, OSError) as e:
                     self._write_failed(a["id"], e, stats, failed)
             if round_ == 0:

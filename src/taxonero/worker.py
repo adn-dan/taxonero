@@ -22,11 +22,11 @@ from PIL import Image
 
 from . import backbone, facts, hardware, ranges, series, store, traits, wiki
 from .config import EDITABLE, Settings, apply_overrides
-from .immich.client import is_missing, is_transient, probe
+from .immich.client import OUTAGE_PHOTOS, is_missing, is_server_error, is_transient, probe
 from .pipeline import _contained, _iou, Analysis, Analyzer, Box, Classifier, crop, Detector, image_quality, open_image, OpenVocabDetector
 from .sources import SOURCES, available, check_path, extra_id, make_extra, make_source, source_path
 from .sync import WRITE_GAP, Syncer, SyncStats
-from .taxonomy import HIGHER, NAMES_VERSION, TAXON_VERSION, Taxonomy, tidy_names, to_json
+from .taxonomy import HIGHER, NAMES_VERSION, TAXON_VERSION, Taxonomy, from_service, is_outage, tidy_names, to_json
 from .autoconfirm import audit_pick, auto_threshold, blocked_groups, should_auto_confirm
 from .curation import EXCLUDED, cand_json, candidate_filter, drop_unwanted, prune_pending
 
@@ -304,6 +304,10 @@ class Worker:
         # Stop requested by a dashboard setting (_idle), checked at the cycle's safe points (_checkpoint); wakes
         # the loop to resume right after.
         self._stop, self._wake = threading.Event(), threading.Event()
+        # Photos whose image was refused by the source (5xx): cycle in which it happened last. Not asked for again in the
+        # same cycle, and last in the queue at the next ones (see _image_failed).
+        self._refused: dict[str, int] = {}
+        self._cycle = 0
         self._cycle_manual = False    # is the running cycle manual ("Sync" button)?
         self._resume_manual = False   # manual cycle stopped by a setting: the loop restarts it as manual
         self._resume_pending = False  # cycle stopped by a setting, to be restarted by the loop
@@ -1149,8 +1153,11 @@ class Worker:
         where, args = self.queue_sql()
         if infer_only:
             where += " AND NOT EXISTS (SELECT 1 FROM inferred i WHERE i.asset_id = asset.asset_id)"
+        now = json.dumps([a for a, c in self._refused.items() if c == self._cycle])
         rows = db.execute(f"SELECT asset_id, file_name, lat, lon, kind FROM asset WHERE {where} "
-                               "ORDER BY fail_count, taken_at DESC LIMIT ?", (*args, limit or self.s.batch_size)).fetchall()
+                               "AND asset_id NOT IN (SELECT value FROM json_each(?)) "
+                               "ORDER BY fail_count, asset_id IN (SELECT value FROM json_each(?)), taken_at DESC LIMIT ?",
+                          (*args, now, json.dumps(list(self._refused)), limit or self.s.batch_size)).fetchall()
         threshold = None if infer_only else auto_threshold(self.db, self.s)
         if not phase and self.progress["step"] != "analyze":   # run_once counts the whole queue, not only this batch
             self._step("analyze", len(rows))
@@ -1171,6 +1178,7 @@ class Worker:
             fetch = lambda r: pool.submit(load, r)
             pending = [fetch(r) for r in rows[:chunk * 2]]
             previous = None
+            refused: dict[str, list] = {}   # source -> its last photos in a row whose image was refused
             try:
                 for i in range(0, len(rows), chunk):
                     if self.analysis_paused:   # pause: the current group finishes, the next ones wait
@@ -1183,8 +1191,10 @@ class Worker:
                         self.progress["current"] = r["file_name"]
                         try:
                             items.append((r, fut.result()))
+                            self._count_refused(refused.pop(self._owner.get(r["asset_id"], ""), []), db)
+                            self._refused.pop(r["asset_id"], None)
                         except Exception as e:
-                            self._failed(r["asset_id"], e, db)
+                            self._image_failed(r["asset_id"], e, refused, db)
                     del pending[:len(group)]
                     self._timed("download", t0, len(group))
                     if not piped:
@@ -1194,6 +1204,8 @@ class Worker:
                     if previous:
                         finish(analyzer, *previous, threshold)
                     previous = (items, job)
+                for photos in refused.values():
+                    self._count_refused(photos, db)
             finally:
                 for fut in pending:   # stop (Interrupted): previews not started yet are dropped
                     fut.cancel()
@@ -1325,22 +1337,49 @@ class Worker:
         else:
             self._last_done = self._measure(self._speed, self._last_done, len(items))
 
+    def _image_failed(self, aid: str, e: Exception, refused: dict[str, list], db: sqlite3.Connection) -> None:
+        """Image not received. A 5xx answer can come from a photo the source cannot read as well as from an outage:
+        nothing is counted until the next photos of the same source tell (OUTAGE_PHOTOS in a row: outage)."""
+        if not is_server_error(e):
+            self._failed(aid, e, db)
+            return
+        self._refused[aid] = self._cycle
+        photos = refused.setdefault(self._owner.get(aid, ""), [])
+        photos.append((aid, e))
+        if len(photos) >= OUTAGE_PHOTOS:
+            raise Unavailable(f"{type(e).__name__}: {e}"[:300]) from e
+
+    def _count_refused(self, photos: list[tuple], db: sqlite3.Connection) -> None:
+        """Images refused while the source answers for others: these photos are to blame."""
+        for aid, e in photos:
+            log.warning("image of photo %s refused by the source: %s", aid, e)
+            self._count_failure(aid, e, db)
+
+    @staticmethod
+    def _count_failure(aid: str, e: BaseException, db: sqlite3.Connection) -> None:
+        db.execute("UPDATE asset SET fail_count = fail_count + 1, last_error = ? WHERE asset_id = ?",
+                   (f"{type(e).__name__}: {e}"[:500], aid))
+        db.commit()
+
+    def new_cycle(self) -> None:
+        """The images refused at the previous cycle can be asked for again."""
+        self._cycle += 1
+
     def _failed(self, aid: str, e: BaseException, db: sqlite3.Connection | None = None) -> None:
         """Failed photo: counted (given up after MAX_FAILURES), or hidden if it disappeared from Immich.
         db: connection of the calling thread (AI part in its own thread, see _both_phases)."""
         db = db or self.db
         db.rollback()
-        if is_missing(e):
+        service = from_service(e)
+        if is_missing(e) and not service:
             self.mark_missing(aid, db)
             return
-        if is_transient(e):
+        if is_outage(e) if service else is_transient(e):
             # Network, Immich or GBIF temporarily unavailable (429: too many requests): the photo is not
             # to blame, it is not counted as failed. The analysis stops and resumes at the next cycle.
             raise Unavailable(f"{type(e).__name__}: {e}"[:300]) from e
         log.error("analysis failed for %s", aid, exc_info=e)
-        db.execute("UPDATE asset SET fail_count = fail_count + 1, last_error = ? WHERE asset_id = ?",
-                   (f"{type(e).__name__}: {e}"[:500], aid))
-        db.commit()
+        self._count_failure(aid, e, db)
 
     def apply_skips(self) -> int:
         """Link RAW files to their JPG, then remove the automatic detections still pending from skipped
@@ -1654,6 +1693,7 @@ class Worker:
         if not self.cycle_lock.acquire(blocking=False):
             return {"busy": True}
         self._cycle_manual = manual
+        self.new_cycle()
         self.progress.update(running=True, started=time.time(), finished=None, error=None, manual=manual, phases=None)
         report: dict = {"at": time.time(), "manual": manual, "dry_run": self.s.dry_run}
         try:

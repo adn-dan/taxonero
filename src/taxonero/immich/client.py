@@ -43,6 +43,15 @@ def is_transient(e: BaseException) -> bool:
     return isinstance(e, httpx.HTTPStatusError) and (e.response.status_code == 429 or e.response.status_code >= 500)
 
 
+def is_server_error(e: BaseException) -> bool:
+    """5xx answer: the server is down, or this very photo is broken on its side. Only the next photos tell."""
+    return isinstance(e, httpx.HTTPStatusError) and e.response.status_code >= 500
+
+
+# Different photos in a row answering 5xx: an outage. Fewer: these photos are to blame.
+OUTAGE_PHOTOS = 3
+
+
 def _pattern(path: str) -> re.Pattern:
     return re.compile("^" + re.sub(r"\{[^}]+\}", "[^/]+", path) + "$")
 

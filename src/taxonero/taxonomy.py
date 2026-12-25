@@ -20,6 +20,7 @@ from .backbone import Backbone
 log = logging.getLogger(__name__)
 GBIF = "https://api.gbif.org/v1"
 WIKIDATA = "https://www.wikidata.org/w/api.php"
+SERVICES = {httpx.URL(u).host for u in (GBIF, WIKIDATA)}
 RANKS = ("kingdom", "phylum", "class", "order", "family", "genus", "species")
 
 
@@ -76,6 +77,24 @@ FOSSILS_URL = (f"{GBIF}/occurrence/search?limit=0&basisOfRecord=FOSSIL_SPECIMEN&
                "&facetLimit=1200000&facetMincount=1")   # 1,200,000: the most GBIF allows for one facet
 FOSSILS_TTL = 365 * 86400
 AREAS_IN_MEMORY = 8   # areas kept decoded (5 to 10 MB of memory each); photos come by date, often from the same area
+
+
+def is_outage(e: BaseException) -> bool:
+    """GBIF or Wikidata error that says nothing about what was asked: service down, throttled, or closed to us. The other
+    4xx are answers."""
+    if isinstance(e, httpx.HTTPStatusError):
+        return e.response.status_code >= 500 or e.response.status_code in (401, 403, 408, 429)
+    return isinstance(e, httpx.HTTPError)
+
+
+def from_service(e: BaseException) -> bool:
+    """Error of GBIF or Wikidata, not of the photo source. Without a request: raised by Taxonomy itself (_fetch)."""
+    if not isinstance(e, httpx.HTTPError):
+        return False
+    try:
+        return e.request.url.host in SERVICES
+    except RuntimeError:
+        return not isinstance(e, httpx.TransportError)
 
 
 class Taxonomy:
