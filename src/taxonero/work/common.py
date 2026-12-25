@@ -16,3 +16,7 @@ class Busy(RuntimeError):
 class Interrupted(BaseException):
     """Cycle stopped at a safe point to apply a dashboard setting (Worker._idle). BaseException, like
     KeyboardInterrupt: the "except Exception" blocks that protect a photo or a request do not stop it."""
+
+
+# Full check of the Immich state (missing photos, tags removed by hand): once a day.
+DAILY = 86400
