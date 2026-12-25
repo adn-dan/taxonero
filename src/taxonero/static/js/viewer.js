@@ -54,7 +54,7 @@ function closeViewer(silent) {
   if (silent) return;
   if (V.list === P.assets && gridActive()) {   // the grid shows the last photo seen
     const lead = [...P.members].find(([, mem]) => mem.includes(V.i))?.[0] ?? V.i;
-    $(`#pgrid .tile[data-i="${lead}"]`)?.scrollIntoView({ block: 'nearest' });
+    tileAt(lead)?.scrollIntoView({ block: 'nearest' });
   }
   if (!V.touched.size) return;
   // Photos: statuses up to date without reloading the grid; record: its figures and photos may have changed.

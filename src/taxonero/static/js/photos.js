@@ -230,7 +230,7 @@ function setSelecting(on) {
 }
 function toggleSel(i, range) {
   // Range in the displayed order (the grid groups by month, not necessarily in the order of the list).
-  const shown = $$('#pgrid .tile').map(t => +t.dataset.i), from = shown.indexOf(P.lastSel), to = shown.indexOf(i);
+  const shown = [...P.members.keys()], from = shown.indexOf(P.lastSel), to = shown.indexOf(i);
   const ids = (range && from >= 0 ? shown.slice(Math.min(from, to), Math.max(from, to) + 1) : [i]).flatMap(idsOf);
   const on = range || !isSel(P.assets[i].asset_id);
   P.selecting = true; $('#pgrid').classList.add('selecting');
@@ -375,8 +375,8 @@ const afterBulk = () => P.embedded ? (reloadPage(), Promise.resolve()) : loadPho
 $('#pgrid').addEventListener('click', e => {
   const b = e.target.closest('.msel'); if (!b) return;
   e.stopPropagation();
-  const tiles = [...(b.closest('.month').nextElementSibling?.querySelectorAll('.tile') || [])];
-  const ids = tiles.flatMap(x => idsOf(+x.dataset.i)), on = !ids.every(isSel);
+  const tiles = [...(b.closest('.month').nextElementSibling?.children || [])];
+  const ids = tiles.flatMap(x => x.leads || [+x.dataset.i]).flatMap(idsOf), on = !ids.every(isSel);
   P.selecting = true; $('#pgrid').classList.add('selecting');
   ids.forEach(id => setSel(id, on));
   refreshSel();
@@ -398,14 +398,16 @@ function tileStatus(a) {
 }
 
 /* Photo tile: selection, series stack; number of subjects on the Photos page, date and place in a record. */
+const tileRatio = a => a.width && a.height ? Math.min(2.2, Math.max(0.6, a.width / a.height)) : 1.4;
+const tileWidth = a => Math.round(tileRatio(a) * 210);
 function tileHTML(a, i) {
-  const ar = a.width && a.height ? Math.min(2.2, Math.max(0.6, a.width / a.height)) : 1.4;
+  const ar = tileRatio(a);
   const live = a.detections.filter(d => d.status !== 'rejected');
   const names = [...new Set(live.map(d => shortName(d.taxon)))].join(', ');
   const date = a.taken_at ? fmtDate(a.taken_at, { day: 'numeric', month: 'short', year: 'numeric' }) : '';
   const shade = !P.embedded ? (names && `<b>${esc(names)}</b><small>${t('count.subjects', { n: live.length })}</small>`)
     : `<b>${esc(names || date)}</b><small>${esc([date, a.city].filter(Boolean).join(' · '))}</small>`;
-  return `<div class="tile${isSel(a.asset_id) ? ' sel' : ''}" data-i="${i}" style="flex-grow:${ar};width:${Math.round(ar * 210)}px"><button type="button" class="open" aria-label="${esc([names, date].filter(Boolean).join(', ') || t('nav.photos'))}"></button><span class="stack" hidden></span>
+  return `<div class="tile${isSel(a.asset_id) ? ' sel' : ''}" data-i="${i}" style="flex-grow:${ar};width:${tileWidth(a)}px"><button type="button" class="open" aria-label="${esc([names, date].filter(Boolean).join(', ') || t('nav.photos'))}"></button><span class="stack" hidden></span>
     <img loading="lazy" draggable="false" src="/api/thumb/${a.asset_id}?size=thumbnail" alt="">
     <div class="st">${tileStatus(a)}</div>${a.kind === 'VIDEO' ? `<span class="vid" title="${esc(t('video.keyframe'))}">▶</span>` : ''}<i class="tick" title="${esc(t('photos.select_hint'))}"></i>
     ${shade ? `<div class="shade">${shade}</div>` : ''}</div>`;
@@ -425,6 +427,69 @@ const keyOf = a => a.taken_at ? a.taken_at.slice(0, 7) : null;
 const monthLabel = m => { if (!m) return t('photos.no_date');
   const s = new Date(+m.slice(0, 4), +m.slice(5, 7) - 1, 15).toLocaleDateString(LANG, { month: 'long', year: 'numeric' });
   return s[0].toLocaleUpperCase(LANG) + s.slice(1); };
+/* Rows of tiles far from the screen leave the page: after thousands of photos, everything else slowed down. An empty block
+   of the same height (.tgap, leads: its tiles) takes the place of whole rows, so that nothing moves; the tiles are drawn
+   again when it comes near. Tiles of the page only: $$('#pgrid .tile'); all of them: P.members. */
+const GAP_ROWS = 12;
+let trimmedAt = null;
+function fillGaps(gaps) {
+  gaps.forEach(g => { const leads = g.leads; g.outerHTML = leads.map(i => tileHTML(P.assets[i], i)).join('');
+    leads.forEach(i => { if (P.members.get(i)?.length > 1) showStack($('#pgrid'), i); }); });
+  if (gaps.length && P.onStar) starTiles();
+}
+const fillNear = (top, bottom) => fillGaps($$('#pgrid .tgap').filter(g => { const r = g.getBoundingClientRect(); return r.bottom >= top && r.top <= bottom; }));
+/* Tile of a photo, put back in the page if it had left it. */
+function tileAt(lead) {
+  const find = () => $(`#pgrid .tile[data-i="${lead}"]`);
+  if (!find()) fillGaps($$('#pgrid .tgap').filter(g => g.leads.includes(lead)));
+  return find();
+}
+function trimGrid(force) {
+  const H = innerHeight;
+  if (!$('#pgrid').clientWidth || (!force && trimmedAt != null && Math.abs(scrollY - trimmedAt) < H / 2)) return;
+  trimmedAt = scrollY;
+  fillNear(-1.5 * H, 2.5 * H);
+  const blocks = $$('#pgrid .justified'), out = [];
+  blocks.forEach((block, n) => {
+    const b = block.getBoundingClientRect(); if (b.top >= -3 * H && b.bottom <= 4 * H) return;
+    let run = [], open = true;   // consecutive far rows; open: they start at the top of the block or after a gap
+    const end = closed => {
+      if (closed && open) for (let i = 0; i < run.length; i += GAP_ROWS) out.push(run.slice(i, i + GAP_ROWS));
+      else for (let k = Math.floor(run.length / GAP_ROWS); k > 0; k--) out.push(closed ? run.splice(-GAP_ROWS) : run.splice(0, GAP_ROWS));
+      run = [];
+    };
+    const rows = [];
+    for (const el of block.children) { const r = el.getBoundingClientRect(), last = rows[rows.length - 1];
+      if (!el.leads && last && !last.gap && Math.abs(last.top - r.top) < 2) last.els.push(el); else rows.push({ gap: !!el.leads, top: r.top, bottom: r.bottom, els: [el] }); }
+    if (rows.length) rows[rows.length - 1].bottom = b.bottom;   // with the line of ::after, when the last row is full
+    rows.forEach((row, k) => {
+      if (row.gap) { end(true); open = true; return; }
+      const kept = (row.bottom >= -3 * H && row.top <= 4 * H) || row.els.some(x => x.contains(document.activeElement))
+        || (n === blocks.length - 1 && k === rows.length - 1);   // the next page continues the last row
+      if (kept) { end(false); open = false; } else run.push(row);
+    });
+    end(true);
+  });
+  for (const rows of out) {
+    const els = rows.flatMap(r => r.els), gap = document.createElement('div');
+    gap.className = 'tgap'; gap.leads = els.map(x => +x.dataset.i);
+    gap.style.height = `${rows[rows.length - 1].bottom - rows[0].top}px`;
+    els[0].before(gap); els.forEach(x => x.remove());
+  }
+}
+/* Other width (window, telephone turned): other rows, the height of the gaps is worked out like the browser does. */
+let gridW = 0;
+new ResizeObserver(() => {
+  const W = $('#pgrid').clientWidth; if (!W || W === gridW) return;
+  gridW = W;
+  const h = $('#pgrid .tile')?.offsetHeight || 210;
+  $$('#pgrid .tgap').forEach(g => {
+    let rows = 1, x = 0;
+    g.leads.forEach(i => { const w = tileWidth(P.assets[i]); if (x && x + 4 + w > W) { rows++; x = w; } else x += (x ? 4 : 0) + w; });
+    g.style.height = `${rows * (h + 4) - 4}px`;
+  });
+  trimGrid(true);
+}).observe($('#pgrid'));
 /* Add photos P.assets[P.shown..] to the grid without touching the tiles already shown: with thousands of
    photos loaded, rebuilding everything at every page made scrolling slower and slower. */
 function appendGrid() {
@@ -456,6 +521,7 @@ function appendGrid() {
   P.shown = P.assets.length;
   for (const lead of grown) showStack(grid, lead);
   if (P.onStar) starTiles();
+  trimGrid(true);
   if (P.more) {
     grid.insertAdjacentHTML('beforeend', `<div id="pmore" class="empty">${t('common.loading')}</div>`);
     const io = new IntersectionObserver(es => { if (es[0].isIntersecting) { io.disconnect(); morePhotos(); } }, { rootMargin: '600px' });
@@ -581,7 +647,7 @@ async function goToOffset(off) {
     if (off === base) { const first = $('#pgrid .month'); first ? first.scrollIntoView({ block: 'start' }) : window.scrollTo(0, 0); return; }
   }
   const i = off - P.base, lead = [...P.members].find(([, mem]) => mem.includes(i))?.[0] ?? i;
-  let el = $(`#pgrid .tile[data-i="${lead}"]`); if (!el) return;
+  let el = tileAt(lead); if (!el) return;
   const block = el.parentElement;   // first photo of the block: the heading is shown too
   if (block.firstElementChild === el && block.previousElementSibling?.classList.contains('month')) el = block.previousElementSibling;
   el.scrollIntoView({ block: 'start' });
@@ -595,7 +661,7 @@ async function loadNewer() {
   await loadPhotos(base);
   while (P.assets.length <= old - base && P.more) if (!await loadMorePhotos()) break;
   const i = old - base, lead = [...P.members].find(([, mem]) => mem.includes(i))?.[0] ?? i;
-  $(`#pgrid .tile[data-i="${lead}"]`)?.scrollIntoView({ block: 'start' });
+  tileAt(lead)?.scrollIntoView({ block: 'start' });
 }
 /* Photo at the top of the screen: mark in the timeline. */
 function markTimeline() {
@@ -615,11 +681,12 @@ function showTlMonth(m, off) {
   nav.setAttribute('aria-valuenow', P.tl.indexOf(m)); nav.setAttribute('aria-valuetext', monthLabel(m.m));
 }
 let tlTick = false;
-window.addEventListener('scroll', () => { if (!tlTick) { tlTick = true; requestAnimationFrame(() => { tlTick = false; markTimeline(); }); } }, { passive: true });
+window.addEventListener('scroll', () => { if (!tlTick) { tlTick = true; requestAnimationFrame(() => { tlTick = false; trimGrid(); markTimeline(); }); } }, { passive: true });
 /* Keyboard in the grid: arrows from one photo to the next (up and down: the closest photo of the neighbouring
    row). Enter and Space: the button of the tile. */
 $('#pgrid').addEventListener('keydown', e => {
   const tl = e.target.closest?.('.tile'); if (!tl || !['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.key)) return;
+  const at = tl.getBoundingClientRect(); fillNear(at.top - 600, at.bottom + 600);   // neighbours of a tile left far behind
   const tiles = $$('#pgrid .tile'), k = tiles.indexOf(tl);
   let next = null;
   if (e.key === 'ArrowRight') next = tiles[k + 1];

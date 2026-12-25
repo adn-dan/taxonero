@@ -1544,6 +1544,8 @@ def test_small_groups_share_a_row(page):
     small = [x for x in tops if x[0] == 1]
     assert len({t for _, t, _ in small}) < len(small)      # several on the same row
     _no_overflow(page)
+
+
 def test_statistics_map_draws_on_a_canvas(page):
     """One canvas whatever the number of photos, and the popup of the clicked photo only."""
     _go(page, "#stats")
@@ -1561,3 +1563,52 @@ def test_statistics_map_draws_on_a_canvas(page):
     assert page.evaluate("STF.data.observations.some(o => o.make && o.model)") and not page.errors, page.errors
 
 
+def test_far_tiles_leave_the_page(page):
+    """Thousands of photos: only the tiles near the screen stay in the page, and nothing else changes (height, selection,
+    keyboard, timeline, back to a photo)."""
+    page.route("**/api/thumb/**", lambda r: r.fulfill(status=204, body=""))
+    _go(page, "#photos?filter=all")
+    page.wait_for_selector("#pgrid .tile")
+    page.evaluate("""() => { const a = P.assets; P.assets = Array.from({ length: 1800 }, (_, i) => ({ ...a[i % a.length], asset_id: `x${i}`, series_id: null, width: 700 + i * 37 % 1500, height: 1000,
+          taken_at: `${2025 - Math.floor(i / 720)}-${String(12 - Math.floor(i / 60) % 12).padStart(2, '0')}-10T10:00:00.000Z` })); P.more = false; P.counts.all = 1800;
+        renderGrid(); }""")
+    count = lambda: page.evaluate("$$('#pgrid .tile').length")
+    whole = page.evaluate("""() => { fillGaps($$('#pgrid .tgap')); const y = $$('#pgrid .month').map(m => Math.round(m.offsetTop)), n = $$('#pgrid .tile').length;
+        trimGrid(true); return { n, y, h: $('#pgrid').offsetHeight }; }""")
+    assert whole["n"] == 1800 and count() < 700
+    after = page.evaluate("() => ({ y: $$('#pgrid .month').map(m => Math.round(m.offsetTop)), h: $('#pgrid').offsetHeight })")
+    moved = [(a, b) for a, b in zip([*after["y"], after["h"]], [*whole["y"], whole["h"]]) if a != b]
+    assert not moved and len(after["y"]) == len(whole["y"]), moved         # nothing moved
+    # Anywhere on the page, tiles are there.
+    seen = "() => { const e = document.elementFromPoint(innerWidth / 2 - 40, innerHeight / 2); return !!e.closest('.tile, .month, .justified') && !e.closest('.tgap'); }"
+    for part in (0.5, 0.95, 0.3, 0):
+        page.evaluate("f => scrollTo(0, document.documentElement.scrollHeight * f)", part)
+        page.wait_for_function(seen)
+        assert count() < 700
+        assert page.evaluate("$('#pgrid').offsetHeight") == whole["h"]
+    # Range from the first photo to one far below, month heading, then all of it again after scrolling.
+    page.evaluate("() => { toggleSel(0, false); toggleSel(1500, true); }")
+    assert page.evaluate("selCount()") == 1501
+    page.evaluate("tileAt(1500).scrollIntoView()")
+    page.wait_for_function("$('#pgrid .tile[data-i=\"1500\"]')?.classList.contains('sel') && !$('#pgrid .tile[data-i=\"1501\"]').classList.contains('sel')")
+    page.evaluate("setSelecting(false)")
+    page.evaluate("$$('#pgrid .msel')[0].click()")                        # its tiles are far above
+    assert page.evaluate("selCount()") == 60
+    page.evaluate("setSelecting(false)")
+    # Keyboard: the focused tile stays, its neighbours come back.
+    page.evaluate("() => { const t = tileAt(700); t.scrollIntoView({ block: 'center' }); t.querySelector('.open').focus(); scrollTo(0, 0); }")
+    page.wait_for_function("!$('#pgrid .tile[data-i=\"640\"]')")
+    page.keyboard.press("ArrowRight")
+    assert page.evaluate("+document.activeElement.closest('.tile').dataset.i") == 701
+    page.keyboard.press("ArrowDown")
+    assert 701 < page.evaluate("+document.activeElement.closest('.tile').dataset.i") < 712
+    # Viewer closed on a photo far away; another width.
+    page.evaluate("() => { scrollTo(0, 0); openViewer(P.assets, 1200); closeViewer(); }")
+    page.wait_for_function("() => { const r = $('#pgrid .tile[data-i=\"1200\"]')?.getBoundingClientRect(); return r && r.top >= 0 && r.bottom <= innerHeight; }")
+    size = page.viewport_size
+    page.set_viewport_size({"width": max(360, size["width"] - 300), "height": size["height"]})
+    page.wait_for_timeout(300)
+    low = page.evaluate("$('#pgrid').offsetHeight")
+    real = page.evaluate("() => { fillGaps($$('#pgrid .tgap')); return $('#pgrid').offsetHeight; }")
+    assert abs(low - real) < 0.03 * real, (low, real)
+    assert not page.errors, page.errors

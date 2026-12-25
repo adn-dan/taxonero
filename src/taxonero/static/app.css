@@ -180,6 +180,7 @@ code.perm.off { background: color-mix(in srgb, var(--bad) 15%, var(--surface)); 
 .month span { color: var(--muted); font-size: 13px; font-weight: 400; }
 .justified { display: flex; flex-wrap: wrap; gap: 4px; }
 .justified::after { content: ""; flex-grow: 999; }
+.tgap { flex: 0 0 100%; } .justified:has(> .tgap:last-child)::after { display: none; }   /* rows out of the page (photos.js) */
 .tile { position: relative; height: 210px; overflow: hidden; cursor: pointer; background: var(--surface-2); border-radius: 4px; }
 .tile .open { position: absolute; inset: 0; z-index: 1; width: 100%; padding: 0; border: 0; background: none; cursor: inherit; }   /* button of the whole tile; tick and star above it */
 .tile .open:focus-visible { outline: none; }
