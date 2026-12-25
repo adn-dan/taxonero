@@ -494,7 +494,9 @@ def test_viewer_boxes_draw_and_edit(page):
     page.wait_for_selector("#pgrid .tile")
     i = page.evaluate("P.assets.findIndex(a => a.kind !== 'VIDEO' && a.detections.length)")
     page.evaluate(f"openViewer(P.assets, {i})")
-    page.wait_for_function("$('#photo').complete && $('#photo').naturalWidth && document.querySelectorAll('.a9s-annotation').length")
+    # on the preview: replacing the thumbnail in the middle of the gesture redraws the boxes, which cancels it
+    page.wait_for_function("$('#photo').complete && $('#photo').naturalWidth && !$('#photo').src.includes('size=thumbnail') && document.querySelectorAll('.a9s-annotation').length")
+    page.evaluate("new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(r))))")
     sent = []
     page.on("request", lambda r: sent.append((r.method, r.url.split("/api/")[1], r.post_data_json)) if r.method in ("POST", "PUT") and ("/boxes" in r.url or "/box" in r.url) else None)
     r = page.evaluate("(() => { const b = $('#photo').getBoundingClientRect(); return [b.left, b.top, b.width, b.height] })()")
