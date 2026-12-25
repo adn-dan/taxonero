@@ -28,8 +28,18 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5
+        if: runner.os != 'Linux'
         with:
           python-version: "3.12"
+      # Linux: the launcher contains its Python, and only starts where the glibc is as recent as on the machine that
+      # compiled it. Portable Python of uv (python-build-standalone, glibc 2.17) instead of the one of Ubuntu 24.04 (2.38).
+      # uv: pinned and verified by prepare.py; it only accepts the builds whose checksums it knows.
+      - name: Portable Python (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          python3 -c "import sys; sys.path.insert(0, 'packaging'); import prepare; prepare.fetch_uv()"
+          packaging/build/uv/uv venv --seed --managed-python --python 3.12.15 "$RUNNER_TEMP/python"
+          echo "$RUNNER_TEMP/python/bin" >> "$GITHUB_PATH"
       - name: Version
         shell: bash
         run: |
@@ -45,6 +55,10 @@ jobs:
         run: python packaging/prepare.py
       - name: Launcher
         run: pyinstaller packaging/taxonero.spec --noconfirm --distpath dist --workpath build
+
+      - name: Oldest glibc accepted (Linux)
+        if: runner.os == 'Linux'
+        run: python packaging/check_glibc.py dist/taxonero 2.35
 
       - name: Linux (.deb, .rpm, AppImage)
         if: runner.os == 'Linux'

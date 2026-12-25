@@ -380,7 +380,12 @@ Téléchargement : page [**Releases**](https://github.com/adn-dan/taxonero/relea
 | Fedora, openSUSE | `taxonero-<version>-1.<arch>.rpm` | `sudo dnf install ./taxonero-….rpm` |
 | tout Linux | `Taxonero-<version>-<arch>.AppImage` | `chmod +x`, puis le lancer |
 
-Les paquets Linux ont été vérifiés (installation et premier lancement sur Debian 13, Fedora 44 et Ubuntu 24.04), l'installeur
+Linux : **Ubuntu 22.04, Debian 12 ou plus récent**, ou toute distribution avec glibc 2.35 ou plus (`ldd --version`). Le premier
+lancement demande une connexion Internet (Python, PyTorch et les modèles sont téléchargés) ; sans elle, la fenêtre le dit
+et propose de réessayer.
+
+Les paquets Linux ont été vérifiés (premier lancement complet sur Ubuntu 22.04 avec l'AppImage et sur Debian 12 avec le .deb ;
+avant la 0.6.1, sur Debian 13, Fedora 44 et Ubuntu 24.04), l'installeur
 Windows sur Windows 11 x86, et l'application macOS fonctionne sur un Mac M4 d'après un utilisateur (voir « État
 des tests »). La désinstallation laisse le dossier de données ci-dessous (modèles, PyTorch : plusieurs Go), à supprimer à
 la main. Prérequis selon le GPU :

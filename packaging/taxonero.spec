@@ -15,6 +15,9 @@ datas = [(str(BUILD / d), d) for d in ("uv", "wheel", "exiftool") if (BUILD / d)
 datas.append((str(BUILD / "constraints.txt"), "."))
 
 a = Analysis([str(Path(SPECPATH) / "bootstrap.py")], datas=datas)
+# Linux: libgcc_s comes from the build machine and asks for its glibc (2.35), when everything else accepts 2.17. Used by
+# uv only, and always on the system: glibc itself depends on it (Debian, Ubuntu, Fedora).
+a.binaries = [b for b in a.binaries if not b[0].startswith("libgcc_s.")]
 pyz = PYZ(a.pure)
 # Without a console: the first installation (a few minutes) is shown in a Tk window, then the application
 # opens in its own.

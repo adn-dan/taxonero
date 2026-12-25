@@ -375,7 +375,12 @@ Download: the [**Releases**](https://github.com/adn-dan/taxonero/releases) page 
 | Fedora, openSUSE | `taxonero-<version>-1.<arch>.rpm` | `sudo dnf install ./taxonero-….rpm` |
 | any Linux | `Taxonero-<version>-<arch>.AppImage` | `chmod +x`, then run it |
 
-The Linux packages were checked (install and first launch on Debian 13, Fedora 44 and Ubuntu 24.04); the Windows
+Linux: **Ubuntu 22.04, Debian 12 or later**, or any distribution with glibc 2.35 or later (`ldd --version`). The first launch
+needs an Internet connection (Python, PyTorch and models are downloaded); without it, the window says so and offers to
+try again.
+
+The Linux packages were checked (complete first launch on Ubuntu 22.04 with the AppImage and on Debian 12 with the .deb;
+before 0.6.1, on Debian 13, Fedora 44 and Ubuntu 24.04); the Windows
 installer on Windows 11 x86, and the macOS app was reported to work on a Mac M4 (see "Test status"). Uninstalling leaves the data
 folder below (models, PyTorch: several GB); delete it by hand. Requirements depending on the GPU:
 
