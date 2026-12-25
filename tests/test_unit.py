@@ -4001,3 +4001,58 @@ def test_page_served_in_the_language_displayed():
     assert lang("/identify", "es-ES") == "es"
     assert lang("/identify", "ko") == "en"
     assert lang("/identify", "fr", cookie="ja") == "fr"   # public page: the browser's language only (public.js)
+
+
+def test_scan_leaves_the_database_free_while_it_waits_for_the_source(tmp_path):
+    """The dashboard writes during a long scan (network, ExifTool): no transaction is left open meanwhile. The marker
+    only moves at the end, and what was received before a cut is kept."""
+    import sqlite3
+    from taxonero import store
+    s, w = _local_worker(tmp_path)
+    other = sqlite3.connect(s.db_path, timeout=0.1)
+    n, cut = 1200, [None]
+
+    def assets(updated_after=None, kind="IMAGE", **kw):
+        for i in range(n if kind == "IMAGE" else 0):
+            if i % 100 == 99:                              # between two pages: a review made in the dashboard
+                other.execute("INSERT OR REPLACE INTO state VALUES ('probe', ?)", (i,))
+                other.commit()
+            if i == cut[0]:
+                raise OSError("cut")
+            yield {"id": f"p{i}", "checksum": "1", "type": "IMAGE", "originalFileName": f"p{i}.jpg", "exifInfo": {}}
+    w.client.iter_assets = assets
+    cut[0] = 1100
+    with pytest.raises(OSError):
+        w.scan()
+    w.db.rollback()
+    assert store.get_state(w.db, "last_scan") is None
+    assert w.db.execute("SELECT count(*) FROM asset").fetchone()[0] >= 1000
+    cut[0] = None
+    assert w.scan() <= 200 and store.get_state(w.db, "last_scan")
+    assert w.db.execute("SELECT count(*) FROM asset").fetchone()[0] == n
+    other.close()
+    w.client.close()
+
+
+def test_folder_scan_stopped_halfway_forgets_no_photo(tmp_path):
+    """A setting changed during the scan of a folder stops it: the new photos not saved yet come at the next scan."""
+    from PIL import Image
+    from taxonero.worker import Interrupted
+    s, w = _local_worker(tmp_path)
+    assert w.scan() == 2
+    for i in range(6):
+        Image.new("RGB", (32, 24), (i, 0, 0)).save(s.photos_dir / f"new{i}.jpg")
+    real, seen = w._checkpoint, []
+
+    def stop():
+        seen.append(1)
+        if len(seen) == 11:                                # 8 files walked, then the photos read one by one
+            raise Interrupted()
+    w._checkpoint = stop
+    with pytest.raises(Interrupted):
+        w.scan()
+    w.db.rollback()
+    w._checkpoint = real
+    w.scan()
+    assert w.db.execute("SELECT count(*) FROM asset").fetchone()[0] == 8
+    w.client.close()

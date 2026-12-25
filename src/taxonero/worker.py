@@ -65,6 +65,7 @@ DAILY = 86400
 # The marker of a scan is set this long before its start: a photo changed in the source while it was being listed, or
 # a clock a little ahead of the source's, would otherwise be missed for good (listing a photo again changes nothing).
 SCAN_OVERLAP = 120
+SCAN_BATCH = 200   # photos of a scan written together
 # Facts of the taxa (facts.py) fetched ahead at each cycle, at most: each one is up to four GBIF or Wikidata requests.
 FACTS_PER_CYCLE = 150
 # Sex of the animals (traits.py), per cycle: species whose model is learnt (about sixty photos downloaded from
@@ -904,18 +905,33 @@ class Worker:
                 key = self._key("last_scan" if kind == "IMAGE" else "last_scan_video", sid)
                 since = store.get_state(self.db, key)
                 started = (datetime.now(timezone.utc) - timedelta(seconds=SCAN_OVERLAP)).isoformat().replace("+00:00", "Z")
-                for a in client.iter_assets(updated_after=since or None, kind=kind, with_people=True):
-                    # Stopping point; marker not advanced: the next scan picks these photos up again.
-                    self._checkpoint() if walked else self._tick()
-                    if store.upsert_asset(self.db, a, with_people=True, source=sid):
-                        n += 1
-                    if sid:
-                        self._owner[a["id"]] = sid
-                self.db.commit()
+                batch: list[dict] = []
+                try:
+                    for a in client.iter_assets(updated_after=since or None, kind=kind, with_people=True):
+                        batch.append(a)
+                        if len(batch) >= SCAN_BATCH:
+                            n += self._save_assets(batch, sid)
+                        # Stopping point; marker not advanced: the next scan picks these photos up again.
+                        self._checkpoint() if walked else self._tick()
+                finally:   # stopped or cut: what was received is kept
+                    n += self._save_assets(batch, sid)
                 store.set_state(self.db, key, started)
         finally:
             if walked:
                 client.on_file = None
+        return n
+
+    def _save_assets(self, batch: list[dict], sid: str) -> int:
+        """Write a batch of scanned photos (emptied), number of new or changed ones. In one go, once received: no write
+        transaction left open during the network or ExifTool calls of the source, it would block the dashboard."""
+        n = 0
+        for a in batch:
+            if store.upsert_asset(self.db, a, with_people=True, source=sid):
+                n += 1
+            if sid:
+                self._owner[a["id"]] = sid
+        self.db.commit()
+        batch.clear()
         return n
 
     def reconcile(self, force: bool = False) -> dict | None:

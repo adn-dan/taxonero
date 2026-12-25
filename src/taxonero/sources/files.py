@@ -241,13 +241,16 @@ class FileSource:
         paths = {key: str(self._resolve(key)) for key, _, _ in batch}
         found = {same_file(m.get("SourceFile") or ""): m for m in self.et.read(list(paths.values()), READ_TAGS)}
         metas = {p: found[same_file(p)] for p in paths.values() if same_file(p) in found}
-        with self._lock:
-            for key, sz, mt in batch:
-                self.db.execute("INSERT OR REPLACE INTO file VALUES (?, ?, ?, ?, ?)",
-                                (self.asset_id(key), key, sz, mt, json.dumps(metas.get(paths[key], {}))))
-            self.db.commit()
+        rows = [(self.asset_id(key), key, sz, mt, json.dumps(metas.get(paths[key], {}))) for key, sz, mt in batch]
+        self._save_files([(*r[:4], None) for r in rows])   # path known, but not read yet for iter_assets
         for key, sz, mt in batch:
             yield self._asset(key, sz, mt, metas.get(paths[key], {}))
+        self._save_files(rows)   # once received: a scan stopped in between reads them again
+
+    def _save_files(self, rows: list[tuple]) -> None:
+        with self._lock:
+            self.db.executemany("INSERT OR REPLACE INTO file VALUES (?, ?, ?, ?, ?)", rows)
+            self.db.commit()
 
     def get_asset(self, asset_id: str, missing_ok: bool = False) -> dict | None:
         """Photo with its current keywords and description (XMP file)."""
