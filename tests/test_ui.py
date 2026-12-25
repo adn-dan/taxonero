@@ -1089,8 +1089,10 @@ def test_viewer_sex_and_stage_shown_and_set_by_hand(page, dev_app):
     # Model too unsure to propose: no value set, its leaning shown with how sure it is, nothing on the frame.
     db.execute("UPDATE detection SET sex = '', sex_auto = 'female', sex_score = 0.2, sex_by = 'auto' WHERE id = ?", (row[0],))
     db.commit()
+    assert not page.errors, page.errors
     page.reload()
     page.wait_for_selector("#viewer.on .sexline .said")
+    page.errors[:] = [e for e in page.errors if "NetworkError" not in e]   # request of the previous page cut by the reload
     said = page.locator(".sexline .said").first.inner_text()
     assert state() == "" and "♀" in said and "79" in said and "♀" not in page.inner_text("#labels .vlbl.sel")
     assert not page.errors, page.errors
