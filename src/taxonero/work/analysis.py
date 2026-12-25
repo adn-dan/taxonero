@@ -403,8 +403,9 @@ class AnalysisPart:
             self._last_done = self._measure(self._speed, self._last_done, len(items))
 
     def _image_failed(self, aid: str, e: Exception, refused: dict[str, list], db: sqlite3.Connection) -> bool:
-        """Image not received; True if the photo is there without its image yet. A 5xx answer can come from a photo the source cannot read as well as from an outage:
-        nothing is counted until the next photos of the same source tell (OUTAGE_PHOTOS in a row: outage)."""
+        """Image not received; True if the photo is there without its image yet. A 5xx answer can come from a photo the
+        source cannot read as well as from an outage: nothing is counted until the next photos of the same source tell
+        (OUTAGE_PHOTOS in a row: outage)."""
         there = False
         if is_missing(e):
             try:
