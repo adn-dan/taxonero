@@ -18,6 +18,8 @@ SCAN_BATCH = 200   # photos of a scan written together
 
 class ScanPart:
     def mark_missing(self, asset_id: str, db: sqlite3.Connection | None = None) -> None:
+        """Photo not found: hidden. Not when its whole folder is gone or empty (not mounted?): left for the daily check,
+        which asks if there are many (_too_many_gone), and not tried again in this cycle."""
         db = db or self.db
         try:
             unplugged = getattr(self.client_for(asset_id), "unplugged", lambda aid: False)(asset_id)
@@ -121,15 +123,17 @@ class ScanPart:
                 out = {k: (out or {}).get(k, 0) + v for k, v in r.items()}
         return out
 
-    def _too_many_gone(self, sid: str, gone: list[str], of: int) -> bool:
+    def _too_many_gone(self, sid: str, gone: list[str], of: int, empty: bool) -> bool:
         """A large part of the photos missing at once (sub-folder not mounted, library moved) is not taken for a deletion:
-        nothing is hidden, the dashboard says so and asks (accept_gone). Videos no longer listed since they were
-        disabled do not count."""
+        nothing is hidden, the dashboard says so and asks (accept_gone). So does a source that lists no
+        photo at all (empty), however few it had. The answer is for the number of photos shown: more of them since, and it
+        asks again. Videos no longer listed since they were disabled do not count."""
         key, ok = self._key("gone", sid), self._key("gone_ok", sid)
         if gone and not self.s.analyze_videos:
             videos = {r[0] for r in self.db.execute("SELECT asset_id FROM asset WHERE source = ? AND kind = 'VIDEO'", (sid,))}
             gone = [a for a in gone if a not in videos]
-        abnormal = len(gone) >= GONE_MIN and len(gone) > of * GONE_SHARE and store.get_state(self.db, ok) != "1"
+        many = empty or (len(gone) >= GONE_MIN and len(gone) > of * GONE_SHARE)
+        abnormal = bool(gone) and many and len(gone) > int(store.get_state(self.db, ok) or 0)
         store.set_state(self.db, ok, "")
         store.set_state(self.db, key, json.dumps({"n": len(gone), "of": of}) if abnormal else "")
         if abnormal:
@@ -146,7 +150,8 @@ class ScanPart:
         """The missing photos were deleted: hidden at the next cycle."""
         if sid not in dict(self.all_sources()):
             raise KeyError(sid)
-        store.set_state(db, self._key("gone_ok", sid), "1")
+        waiting = json.loads(store.get_state(db, self._key("gone", sid)) or "{}")
+        store.set_state(db, self._key("gone_ok", sid), str(waiting.get("n", 0)))
         store.set_state(db, self._key("last_reconcile", sid), "")
         self._wake.set()
 
@@ -167,11 +172,8 @@ class ScanPart:
                 listed[a["id"]] = len(a.get("people") or [])
         present = listed.keys()
         local = {r["asset_id"]: r["missing_at"] for r in self.db.execute("SELECT asset_id, missing_at FROM asset WHERE source = ?", (sid,))}
-        if not present and local:
-            log.warning("%s returns no photo: deletion check skipped", self.source_label(sid))
-            return None
         gone = [a for a, m in local.items() if a not in present and m is None]
-        if self._too_many_gone(sid, gone, sum(m is None for m in local.values())):
+        if self._too_many_gone(sid, gone, sum(m is None for m in local.values()), empty=not present):
             store.set_state(self.db, key, str(time.time() - DAILY + GONE_CHECK))
             return None
         back = [a for a, m in local.items() if a in present and m is not None]

@@ -1277,6 +1277,10 @@ def test_keyword_shared_by_two_tags_stays_until_the_last_one(tmp_path):
     assert keywords() == [["Parus major"], ["Animals|Aves|Paridae|Parus major"]]
     src.untag_assets(renamed, [aid])                       # was Taxonero's from the start
     assert keywords() == [[], []]
+    src.close()
+    et.close()
+
+
 def test_slow_keyword_reading_does_not_hold_back_the_other_photos(tmp_path):
     """Drive slow to answer while a tag is set: the dashboard can still look up another photo."""
     import threading
@@ -4530,6 +4534,37 @@ def test_folder_unmounted_does_not_hide_its_photos(tmp_path, caplog):
         (ph / "nas").rename(tmp_path / "unmounted")
         w.reconcile(force=True)
         assert hidden() == 0
+
+
+@pytest.mark.parametrize("n", [40, 3])
+def test_every_photo_deleted_can_be_confirmed(tmp_path, n):
+    """Empty source: nothing is hidden without asking, whatever the number of photos, but the user can say so."""
+    s, w, ph = _folder_of(tmp_path, n, 0)
+    hidden = lambda: w.db.execute("SELECT count(*) FROM asset WHERE missing_at IS NOT NULL").fetchone()[0]
+    for f in ph.glob("*.jpg"):
+        f.unlink()
+    w.reconcile(force=True)
+    with _web(s, w) as web:
+        assert hidden() == 0 and [(g["n"], g["of"]) for g in web.get("/api/status").json()["gone"]] == [(n, n)]
+        assert web.post("/api/sources/gone", json={"id": ""}).status_code == 200
+        w.reconcile()
+        assert hidden() == n and web.get("/api/status").json()["gone"] == []
+        w.reconcile(force=True)                            # all hidden already: nothing to ask again
+        assert web.get("/api/status").json()["gone"] == []
+
+
+def test_agreement_covers_the_photos_shown_only(tmp_path):
+    """More photos disappear between the answer and the next check: asked again."""
+    s, w, ph = _folder_of(tmp_path, 60, 25)
+    for f in (ph / "nas").iterdir():
+        f.unlink()
+    w.reconcile(force=True)
+    w.accept_gone("", w.db)
+    for f in list(ph.glob("*.jpg"))[:30]:
+        f.unlink()
+    w.reconcile()
+    assert w.db.execute("SELECT count(*) FROM asset WHERE missing_at IS NOT NULL").fetchone()[0] == 0
+    assert w.gone_waiting(w.db)[0]["n"] == 55
 
 
 def test_analysis_does_not_hide_the_photos_of_an_unmounted_folder(tmp_path):
