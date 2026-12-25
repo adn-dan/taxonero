@@ -1,11 +1,15 @@
 """Routes of the Identify page (uploaded image, nothing is kept) and of the analysis (synchronisation, retry of
 failed photos)."""
 
+import asyncio
+import io
 import json
 import threading
 import time
 
 from fastapi import Depends, HTTPException, Request
+from PIL import Image
+from PIL.JpegImagePlugin import JpegImageFile
 from pydantic import BaseModel
 from starlette.concurrency import run_in_threadpool
 
@@ -22,6 +26,27 @@ PUBLIC_MAX_BYTES = 25 * 2 ** 20
 PUBLIC_WINDOW = 600
 PUBLIC_PER_ADDRESS = 20
 PUBLIC_AT_ONCE = 3
+# Both pages. Pixels, read in the header before anything is decoded: a PNG of 500 KB can hold 170 Mpx, about 2 GB once
+# decoded. A JPEG is decoded directly at a reduced size (open_image), hence its higher limit, except a progressive one,
+# which is held in full in memory all the same.
+MAX_PIXELS = 50_000_000
+MAX_PIXELS_JPEG = 150_000_000
+READ_TIMEOUT = 120   # s to receive an image: a slow phone passes, a connection left open does not keep its place
+
+
+def check_pixels(data: bytes) -> None:
+    too_many = lambda limit: fail(413, "too_many_pixels", "image has too many pixels", max=limit // 1_000_000)
+    try:
+        with Image.open(io.BytesIO(data)) as im:
+            jpeg = isinstance(im, JpegImageFile) and not im.info.get("progressive")
+            pixels = im.width * im.height
+    except Image.DecompressionBombError:   # beyond Pillow's own limit
+        too_many(MAX_PIXELS)
+    except Exception:
+        fail(400, "bad_image", "unreadable image (formats: JPEG, PNG, WebP, TIFF)")
+    limit = MAX_PIXELS_JPEG if jpeg else MAX_PIXELS
+    if pixels > limit:
+        too_many(limit)
 
 
 def register(app, c) -> None:
@@ -30,6 +55,7 @@ def register(app, c) -> None:
     IDENTIFY_MAX_BYTES = 60 * 2 ** 20
 
     def identify_image(data: bytes, place: tuple[float, float] | None = None, public: bool = False) -> dict:
+        check_pixels(data)
         try:
             image = open_image(data, MAX_SIDE)   # a 50 Mpx photo is never decoded in full
         except Exception:
@@ -74,10 +100,14 @@ def register(app, c) -> None:
             too_big()
         # Read in chunks, capped: an upload without Content-Length (or a lying one) is not kept in memory in full.
         buf = bytearray()
-        async for chunk in request.stream():
-            buf += chunk
-            if len(buf) > max_bytes:
-                too_big()
+        try:
+            async with asyncio.timeout(READ_TIMEOUT):
+                async for chunk in request.stream():
+                    buf += chunk
+                    if len(buf) > max_bytes:
+                        too_big()
+        except TimeoutError:
+            fail(408, "upload_too_slow", "image not received in time")
         if not buf:
             fail(400, "empty_image", "no image")
         return bytes(buf)
@@ -122,9 +152,9 @@ def register(app, c) -> None:
                 wait = int(PUBLIC_WINDOW - (now - recent[0])) + 1
                 raise HTTPException(429, {"code": "too_many_requests", "message": "too many images: try again in a few minutes"},
                                     headers={"Retry-After": str(wait)})
+            if not public_slots.acquire(blocking=False):   # refused before being counted
+                raise HTTPException(429, {"code": "public_busy", "message": "busy: try again in a moment"}, headers={"Retry-After": "10"})
             public_hits[ip] = recent + [now]
-        if not public_slots.acquire(blocking=False):
-            raise HTTPException(429, {"code": "public_busy", "message": "busy: try again in a moment"}, headers={"Retry-After": "10"})
         try:
             data = await read_image(request, PUBLIC_MAX_BYTES)
             return await run_in_threadpool(identify_image, data, None, True)

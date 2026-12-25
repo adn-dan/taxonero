@@ -133,6 +133,8 @@
  "err.cycle_running": "está em curso um ciclo de sincronização",
  "err.empty_image": "nenhuma imagem",
  "err.image_too_big": "imagem demasiado pesada (máximo {max} MB)",
+ "err.too_many_pixels": "imagem com demasiados píxeis (máximo {max} megapíxeis)",
+ "err.upload_too_slow": "imagem não recebida a tempo: tenta de novo com uma ligação melhor",
  "err.invalid_value": "{message}",
  "err.load_failed": "Não foi possível carregar: {msg}",
  "err.no_page": "não há página para este táxon",

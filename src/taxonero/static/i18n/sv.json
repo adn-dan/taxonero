@@ -123,6 +123,8 @@
  "err.cycle_running": "en synkroniseringscykel pågår",
  "err.empty_image": "ingen bild",
  "err.image_too_big": "bilden är för stor (högst {max} MB)",
+ "err.too_many_pixels": "bilden har för många pixlar (högst {max} megapixel)",
+ "err.upload_too_slow": "bilden togs inte emot i tid: försök igen med bättre anslutning",
  "err.invalid_value": "{message}",
  "err.load_failed": "Kunde inte läsa in: {msg}",
  "err.no_page": "ingen sida för det här taxonet",

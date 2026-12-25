@@ -133,6 +133,8 @@
  "err.cycle_running": "è in corso un ciclo di sincronizzazione",
  "err.empty_image": "nessuna immagine",
  "err.image_too_big": "immagine troppo pesante (massimo {max} MB)",
+ "err.too_many_pixels": "immagine con troppi pixel (massimo {max} megapixel)",
+ "err.upload_too_slow": "immagine non ricevuta in tempo: riprova con una connessione migliore",
  "err.invalid_value": "{message}",
  "err.load_failed": "Caricamento non riuscito: {msg}",
  "err.no_page": "nessuna pagina per questo taxon",

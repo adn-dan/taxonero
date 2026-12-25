@@ -143,6 +143,8 @@
  "err.cycle_running": "trwa cykl synchronizacji",
  "err.empty_image": "brak obrazu",
  "err.image_too_big": "obraz jest za duży (maksymalnie {max} MB)",
+ "err.too_many_pixels": "obraz ma zbyt wiele pikseli (maksymalnie {max} megapikseli)",
+ "err.upload_too_slow": "obraz nie dotarł na czas: spróbuj ponownie przy lepszym połączeniu",
  "err.invalid_value": "{message}",
  "err.load_failed": "Nie udało się wczytać: {msg}",
  "err.no_page": "brak strony dla tego taksonu",

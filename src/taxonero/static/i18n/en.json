@@ -123,6 +123,8 @@
  "err.cycle_running": "a sync cycle is running",
  "err.empty_image": "no image",
  "err.image_too_big": "image too large ({max} MB maximum)",
+ "err.too_many_pixels": "image has too many pixels ({max} megapixels maximum)",
+ "err.upload_too_slow": "image not received in time: try again with a better connection",
  "err.invalid_value": "{message}",
  "err.load_failed": "Could not load: {msg}",
  "err.no_page": "no page for this taxon",

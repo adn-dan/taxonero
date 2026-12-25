@@ -123,6 +123,8 @@
  "err.cycle_running": "er loopt een synchronisatiecyclus",
  "err.empty_image": "geen afbeelding",
  "err.image_too_big": "afbeelding te groot (maximaal {max} MB)",
+ "err.too_many_pixels": "afbeelding heeft te veel pixels (maximaal {max} megapixel)",
+ "err.upload_too_slow": "afbeelding niet op tijd ontvangen: probeer het opnieuw met een betere verbinding",
  "err.invalid_value": "{message}",
  "err.load_failed": "Laden mislukt: {msg}",
  "err.no_page": "geen pagina voor dit taxon",

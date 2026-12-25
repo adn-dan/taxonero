@@ -113,6 +113,8 @@
  "err.cycle_running": "同步周期正在进行",
  "err.empty_image": "没有图片",
  "err.image_too_big": "图片过大（最大 {max} MB）",
+ "err.too_many_pixels": "图片像素过多（最多 {max} 百万像素）",
+ "err.upload_too_slow": "未能及时收到图片：请在网络较好时重试",
  "err.invalid_value": "{message}",
  "err.load_failed": "无法加载：{msg}",
  "err.no_page": "此分类单元没有页面",

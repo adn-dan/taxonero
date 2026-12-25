@@ -4307,3 +4307,85 @@ def test_raw_thumbnails_of_earlier_versions_are_made_again(tmp_path, monkeypatch
     src = LocalFolder(src.root, tmp_path / "data", dry_run=False)
     assert raw.exists() and not caplog.text                # once
     src.close()
+
+
+def _identify_web(tmp_path, monkeypatch):
+    """Dashboard and public page with an analyser that finds nothing; images really decoded are counted."""
+    from taxonero import pipeline
+    from taxonero.web import identify
+    s, w = _local_worker(tmp_path, public_identify=True)
+    decoded, real = [], pipeline.open_image
+
+    def open_image(data, *a):
+        im = real(data, *a)
+        decoded.append(im.size)
+        return im
+    monkeypatch.setattr(identify, "open_image", open_image)
+    return s, w, decoded
+
+
+def _image(size, fmt, **kw):
+    import io
+    from PIL import Image
+    b = io.BytesIO()
+    Image.new("L", size, 90).save(b, fmt, **kw)
+    return b.getvalue()
+
+
+@pytest.mark.parametrize("path", ["/api/public/identify", "/api/identify"])
+def test_identify_refuses_too_many_pixels_before_decoding(tmp_path, monkeypatch, path):
+    s, w, decoded = _identify_web(tmp_path, monkeypatch)
+    with _web(s, w) as web:
+        for data in (_image((9000, 6000), "PNG"), _image((14000, 13500), "PNG"), _image((9000, 6000), "JPEG", progressive=True),
+                     _image((14000, 11000), "JPEG")):
+            r = web.post(path, content=data)
+            assert r.status_code == 413 and r.json()["detail"]["code"] == "too_many_pixels", r.text
+        assert not decoded
+        assert web.post(path, content=_image((9000, 6000), "JPEG")).status_code == 200   # decoded at a reduced size
+        assert web.post(path, content=_image((800, 600), "PNG")).status_code == 200
+        assert web.post(path, content=b"not an image").json()["detail"]["code"] == "bad_image"
+    assert len(decoded) == 2 and max(decoded[0]) <= 4096
+
+
+def test_public_identify_busy_costs_nothing_and_slow_upload_ends(tmp_path, monkeypatch):
+    import asyncio
+    import threading
+    from taxonero.web import identify
+    s, w, _ = _identify_web(tmp_path, monkeypatch)
+    monkeypatch.setattr(identify, "PUBLIC_AT_ONCE", 1)
+    monkeypatch.setattr(identify, "PUBLIC_PER_ADDRESS", 2)
+    monkeypatch.setattr(identify, "READ_TIMEOUT", 0.5, raising=False)
+    started, go = threading.Event(), threading.Event()
+    w._analyzer.analyze = lambda *a, **k: (started.set(), go.wait(10), [])[2]
+    img = _image((80, 60), "PNG")
+    with _web(s, w) as web:
+        first = threading.Thread(target=lambda: web.post("/api/public/identify", content=img))
+        first.start()
+        assert started.wait(10)
+        codes = [web.post("/api/public/identify", content=img).json()["detail"]["code"] for _ in range(4)]
+        go.set()
+        first.join()
+        assert codes == ["public_busy"] * 4
+        assert web.post("/api/public/identify", content=img).status_code == 200   # second image of the two allowed
+        assert web.post("/api/public/identify", content=img).json()["detail"]["code"] == "too_many_requests"
+    # Body that never ends: refused after READ_TIMEOUT, and the place is given back.
+    monkeypatch.setattr(identify, "PUBLIC_PER_ADDRESS", 20)
+    app = _web(s, w).app
+
+    async def slow():
+        sent, first = [], [True]
+
+        async def receive():
+            if first:
+                first.clear()
+                return {"type": "http.request", "body": b"x", "more_body": True}
+            await asyncio.sleep(30)
+
+        async def send(m):
+            sent.append(m)
+        scope = {"type": "http", "method": "POST", "path": "/api/public/identify", "raw_path": b"/api/public/identify", "query_string": b"",
+                 "headers": [(b"host", b"testserver")], "client": ("9.9.9.9", 1), "server": ("testserver", 80), "scheme": "http",
+                 "http_version": "1.1", "asgi": {"version": "3.0"}, "root_path": ""}
+        await asyncio.wait_for(app(scope, receive, send), 5)
+        return sent[0]["status"]
+    assert asyncio.run(slow()) == 408 and asyncio.run(slow()) == 408

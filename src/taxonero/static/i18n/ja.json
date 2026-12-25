@@ -113,6 +113,8 @@
  "err.cycle_running": "同期サイクルの実行中です",
  "err.empty_image": "画像がありません",
  "err.image_too_big": "画像が大きすぎます（最大{max} MB）",
+ "err.too_many_pixels": "画像の画素数が多すぎます（最大{max}メガピクセル）",
+ "err.upload_too_slow": "時間内に画像を受信できませんでした。より良い接続環境でもう一度お試しください",
  "err.invalid_value": "{message}",
  "err.load_failed": "読み込めませんでした: {msg}",
  "err.no_page": "この分類群のページはありません",

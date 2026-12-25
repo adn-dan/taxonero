@@ -133,6 +133,8 @@
  "err.cycle_running": "hi ha un cicle de sincronització en curs",
  "err.empty_image": "cap imatge",
  "err.image_too_big": "imatge massa pesada ({max} MB com a màxim)",
+ "err.too_many_pixels": "imatge amb massa píxels ({max} megapíxels com a màxim)",
+ "err.upload_too_slow": "imatge no rebuda a temps: torna-ho a provar amb una connexió millor",
  "err.invalid_value": "{message}",
  "err.load_failed": "No s'ha pogut carregar: {msg}",
  "err.no_page": "no hi ha pàgina per a aquest tàxon",
