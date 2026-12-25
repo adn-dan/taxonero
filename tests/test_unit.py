@@ -3148,6 +3148,7 @@ def test_installer_retries_a_step_and_falls_back_to_cpu_only_for_pytorch(tmp_pat
     b = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(b)
     monkeypatch.setattr(b.time, "sleep", lambda s: None)
+    monkeypatch.setattr(b, "online", lambda: True)
     monkeypatch.setattr(b, "LOG", tmp_path / "install.log")
     calls, failures = [], {}
 
@@ -3173,6 +3174,82 @@ def test_installer_retries_a_step_and_falls_back_to_cpu_only_for_pytorch(tmp_pat
         install("cu130")
     assert calls == ["venv", "torch", "app", "app", "app"]
     assert "venv" in (tmp_path / "install.log").read_text()
+
+
+def _bootstrap():
+    import importlib.util
+    from pathlib import Path
+    spec = importlib.util.spec_from_file_location("bootstrap", Path(__file__).parent.parent / "packaging" / "bootstrap.py")
+    b = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(b)
+    return b
+
+
+@pytest.mark.parametrize("fr", [True, False])
+def test_installer_without_a_connection(tmp_path, monkeypatch, capsys, fr):
+    """First launch offline: a simple sentence at once, no CPU attempt; the messages of uv stay in install.log."""
+    import subprocess
+    b = _bootstrap()
+    said = "Connexion Internet nécessaire pour la première installation" if fr else "Internet connection needed for the first installation"
+    monkeypatch.setattr(b, "FR", fr)
+    monkeypatch.setattr(b, "LOG", tmp_path / "install.log")
+    monkeypatch.setattr(b, "online", lambda: False)
+    pauses, calls = [], []
+    monkeypatch.setattr(b.time, "sleep", pauses.append)
+
+    def stream(cmd, env, ui):
+        calls.append(cmd[1])
+        b.log_line("error: dns error")
+        raise subprocess.CalledProcessError(2, cmd[0])
+    monkeypatch.setattr(b, "stream", stream)
+    ui = b.ConsoleUI()
+    with pytest.raises(SystemExit):
+        ui.run(lambda: b.install(tmp_path, "cu130", tmp_path / "x.whl", ui), "intro")
+    assert calls == ["venv"] and not pauses
+    out = capsys.readouterr().out
+    assert said in out and "dns error" not in out and "install.log" in out
+    assert "dns error" in (tmp_path / "install.log").read_text()
+
+    # Connection lost later: tried again as before, then said, and not taken for a PyTorch without a CPU build.
+    def later(cmd, env, ui):
+        if cmd[1] != "venv":
+            stream(cmd, env, ui)
+    monkeypatch.setattr(b, "stream", later)
+    calls.clear()
+    with pytest.raises(b.Offline):
+        b.install(tmp_path, "cu130", tmp_path / "x.whl", ui)
+    assert calls == ["pip"] * 3 and pauses == [5, 15]
+    (tmp_path / "installed.json").write_text("{}")   # an update, not a first installation
+    with pytest.raises(b.Offline, match="mise à jour" if fr else "update"):
+        b.install(tmp_path, "cu130", tmp_path / "x.whl", ui)
+
+
+def test_installer_tells_offline_from_a_server_that_refuses(monkeypatch):
+    import ssl
+    import urllib.error
+    b = _bootstrap()
+
+    def answer(e):
+        def urlopen(*a, **k):
+            raise e
+        monkeypatch.setattr(b.urllib.request, "urlopen", urlopen)
+        return b.online()
+    assert not answer(urllib.error.URLError(OSError("Temporary failure in name resolution")))
+    assert not answer(TimeoutError())
+    assert answer(urllib.error.HTTPError("https://pypi.org/", 403, "Forbidden", {}, None))
+    assert answer(urllib.error.URLError(ssl.SSLCertVerificationError("unable to get local issuer certificate")))
+
+
+def test_installed_programs_do_not_load_the_libraries_of_the_launcher(monkeypatch):
+    b = _bootstrap()
+    monkeypatch.setattr(b.sys, "platform", "linux")
+    monkeypatch.setenv("LD_LIBRARY_PATH", "/tmp/_MEI1")
+    monkeypatch.delenv("LD_LIBRARY_PATH_ORIG", raising=False)
+    assert b.child_env()["LD_LIBRARY_PATH"] == "/tmp/_MEI1"          # not frozen: untouched
+    monkeypatch.setattr(b.sys, "frozen", True, raising=False)
+    assert "LD_LIBRARY_PATH" not in b.child_env()
+    monkeypatch.setenv("LD_LIBRARY_PATH_ORIG", "/opt/lib")
+    assert b.child_env()["LD_LIBRARY_PATH"] == "/opt/lib" and "LD_LIBRARY_PATH_ORIG" not in b.child_env()
 
 
 def test_gpu_batch_adapts_to_memory_and_shrinks_after_out_of_memory(monkeypatch):

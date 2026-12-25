@@ -25,6 +25,8 @@ import subprocess
 import sys
 import threading
 import time
+import urllib.error
+import urllib.request
 from pathlib import Path
 
 PYTHON = "3.12"
@@ -141,25 +143,65 @@ TEXT = {   # installation window: French or English depending on the system
                  "Installation for {variant} failed: falling back to the CPU"),
     "failed": ("L'installation a échoué. Détails ci-dessous ; relancer avec --reinstall pour réessayer.",
                "Installation failed. Details below; run again with --reinstall to retry."),
+    "offline": ("Connexion Internet nécessaire pour la première installation",
+                "Internet connection needed for the first installation"),
+    "offline_update": ("Connexion Internet nécessaire pour installer la mise à jour",
+                       "Internet connection needed to install the update"),
+    "try_again": ("Réessayer", "Try again"),
     "close": ("Fermer", "Close"),
 }
 tr = lambda k, **kw: TEXT[k][0 if FR else 1].format(**kw)
 
 
+class Offline(Exception):
+    """No Internet connection: the installation can only be tried again later. Its text is shown as it is."""
+
+
+def online() -> bool:
+    """One of the servers of the installation answers (proxy of the system included). Only asked after a failure."""
+    for url in ("https://pypi.org/", "https://github.com/"):
+        try:
+            urllib.request.urlopen(urllib.request.Request(url, method="HEAD"), timeout=5).close()
+            return True
+        except urllib.error.HTTPError:
+            return True
+        except urllib.error.URLError as e:
+            if "SSL" in type(e.reason).__name__:   # reached: certificates are the business of uv
+                return True
+        except Exception:
+            pass
+    return False
+
+
+def child_env() -> dict:
+    """Environment of the programs started by the launcher: without the library folder that PyInstaller puts first on Linux,
+    from which the installed Python would load the libraries of the launcher instead of its own."""
+    env = {**os.environ}
+    if getattr(sys, "frozen", False) and sys.platform.startswith("linux"):
+        before = env.pop("LD_LIBRARY_PATH_ORIG", None)
+        env.pop("LD_LIBRARY_PATH", None)
+        if before:
+            env["LD_LIBRARY_PATH"] = before
+    return env
+
+
 def install(home: Path, variant: str, wheel: Path, ui) -> None:
     """Install the environment; ui.step(i, n, text) and ui.line(text) follow the progress."""
     uv = str(bundle() / "uv" / ("uv.exe" if sys.platform == "win32" else "uv"))
-    env = {**os.environ, "UV_PYTHON_INSTALL_DIR": str(home / "python"), "UV_CACHE_DIR": str(home / "uv-cache"),
+    env = {**child_env(), "UV_PYTHON_INSTALL_DIR": str(home / "python"), "UV_CACHE_DIR": str(home / "uv-cache"),
            "NO_COLOR": "1"}
     venv = home / "venv"
 
     def run(*a):
         """uv, tried again after a pause: on Windows, a step often fails once and passes the next time (file still
-        locked by the antivirus scan or by a Taxonero still closing, network hiccup)."""
+        locked by the antivirus scan or by a Taxonero still closing, network hiccup). Without a connection from the
+        start, said at once."""
         for attempt, pause in enumerate((5, 15, None)):
             try:
                 return stream([uv, *a], env, ui)
             except subprocess.CalledProcessError:
+                if (pause is None or a[0] == "venv") and not online():
+                    raise Offline(tr("offline_update" if (home / "installed.json").exists() else "offline")) from None
                 if pause is None:
                     raise
                 ui.line(tr("retry", what=f"uv {a[0]}", s=pause))
@@ -189,7 +231,7 @@ def fetch_models(home: Path, ui) -> None:
     py = str(home / "venv" / ("Scripts/python.exe" if sys.platform == "win32" else "bin/python"))
     try:
         stream([py, "-m", "taxonero", "desktop", "--fetch-models"],
-               {**os.environ, "PYTHONUNBUFFERED": "1", "PYTHONIOENCODING": "utf-8"}, ui)
+               {**child_env(), "PYTHONUNBUFFERED": "1", "PYTHONIOENCODING": "utf-8"}, ui)
     except (OSError, subprocess.CalledProcessError):
         ui.line(tr("models_later"))
 
@@ -257,8 +299,12 @@ class ConsoleUI:
             work()
         except BaseException as e:
             log_line(f"failed: {type(e).__name__}: {e}")
+            if isinstance(e, Offline):
+                print(e, flush=True)
             if LOG:
                 print(tr("log", path=LOG), flush=True)
+            if isinstance(e, Offline):
+                raise SystemExit(1) from None
             raise
 
 
@@ -268,8 +314,22 @@ class WindowUI:
 
     def __init__(self):
         import tkinter as tk
-        from tkinter import ttk
+        from tkinter import font, ttk
         self.tk, self.root = tk, tk.Tk()
+        if self.root.tk.call("tk", "windowingsystem") == "x11":   # Linux: the least dated of the themes of Tk
+            ttk.Style().theme_use("clam")
+        try:   # without Xft (Linux launcher), signs outside Latin-1 come out as others
+            self.latin1 = self.root.tk.call("tk::pkgconfig", "get", "fontsystem") == "x11"
+        except tk.TclError:
+            self.latin1 = False
+        self.root.configure(background=ttk.Style().lookup("TFrame", "background"))
+        # Derived from the font of Tk, not asked for by that name: the Tk of the Linux launcher has no Xft, and would take
+        # the first font of the X server instead (small, never bold).
+        bold = font.nametofont("TkDefaultFont").copy()
+        bold.configure(size=11, weight="bold")
+        fixed = font.nametofont("TkFixedFont").copy()
+        fixed.configure(size=9)
+        self.fonts = bold, fixed   # forgotten by Tk without a reference
         self.root.title(tr("title"))
         self.root.geometry("620x360")
         self.root.minsize(420, 260)
@@ -277,39 +337,51 @@ class WindowUI:
         frame.pack(fill="both", expand=True)
         self.intro = ttk.Label(frame, wraplength=580, justify="left")
         self.intro.pack(anchor="w")
-        self.label = ttk.Label(frame, font=("TkDefaultFont", 11, "bold"))
+        self.label = ttk.Label(frame, font=bold, wraplength=580, justify="left")
         self.label.pack(anchor="w", pady=(12, 4))
         self.bar = ttk.Progressbar(frame, maximum=STEPS, mode="determinate")
         self.bar.pack(fill="x")
-        self.log = tk.Text(frame, height=10, wrap="none", state="disabled", relief="flat", font=("TkFixedFont", 9))
+        self.log = tk.Text(frame, height=10, wrap="none", state="disabled", relief="flat", font=fixed)
         self.log.pack(fill="both", expand=True, pady=(12, 0))
-        self.close = ttk.Button(frame, text=tr("close"), command=self.root.destroy)
+        self.buttons = ttk.Frame(frame)
+        self.retry = ttk.Button(self.buttons, text=tr("try_again"))
+        ttk.Button(self.buttons, text=tr("close"), command=self.root.destroy).pack(side="right")
         self.error = None
         self.root.protocol("WM_DELETE_WINDOW", self._quit)
 
     def _quit(self):
         os._exit(1)   # closed during the installation: uv stops with the process
 
+    def _shown(self, text):
+        return text.replace("…", "...").encode("latin-1", "replace").decode("latin-1") if self.latin1 else text
+
     def _later(self, fn):
         self.root.after(0, fn)
 
     def step(self, i, n, text):
         def f():
-            self.label.config(text=f"{i}/{n} · {text}…")
+            self.label.config(text=self._shown(f"{i}/{n} · {text}…"))
             self.bar.config(value=i - 1)
         self._later(f)
 
     def line(self, text):
         def f():
             self.log.config(state="normal")
-            self.log.insert("end", text + "\n")
+            self.log.insert("end", self._shown(text) + "\n")
             self.log.delete("1.0", "end-200l")   # last 200 lines
             self.log.see("end")
             self.log.config(state="disabled")
         self._later(f)
 
+    def clear(self):
+        def f():
+            self.log.config(state="normal")
+            self.log.delete("1.0", "end")
+            self.log.config(state="disabled")
+        self._later(f)
+
     def run(self, work, intro):
-        self.intro.config(text=intro)
+        self.intro.config(text=self._shown(intro))
 
         def target():
             try:
@@ -318,16 +390,31 @@ class WindowUI:
             except BaseException as e:
                 self.error = e
                 log_line(f"failed: {type(e).__name__}: {e}")
+                offline = isinstance(e, Offline)
+                if offline:   # the messages of uv stay in install.log
+                    self.clear()
                 if LOG:
                     self.line(tr("log", path=LOG))
 
                 def failed():
-                    self.label.config(text=tr("failed"))
-                    self.close.pack(anchor="e", pady=(8, 0))
+                    self.label.config(text=str(self.error) if offline else tr("failed"))
+                    if offline:
+                        self.retry.pack(side="right", padx=(0, 8))
+                    else:
+                        self.retry.pack_forget()
+                    self.buttons.pack(side="bottom", anchor="e", pady=(8, 0), before=self.log)   # before: keeps its room
                     self.root.protocol("WM_DELETE_WINDOW", self.root.destroy)
                 self._later(failed)
 
-        threading.Thread(target=target, daemon=True).start()
+        def start():
+            self.error = None
+            self.buttons.pack_forget()
+            self.clear()
+            self.root.protocol("WM_DELETE_WINDOW", self._quit)
+            threading.Thread(target=target, daemon=True).start()
+
+        self.retry.config(command=start)
+        start()
         self.root.mainloop()
         if self.error:
             raise SystemExit(1)
@@ -371,7 +458,7 @@ def main() -> None:
             fetch_models(home, ui)
         ui.run(work, tr("intro", why=why))
     py = home / "venv" / ("Scripts/pythonw.exe" if sys.platform == "win32" else "bin/python")
-    env = {**os.environ}
+    env = child_env()
     exiftool = home / "exiftool"
     if not exiftool.exists():   # installed by an earlier version
         keep_exiftool(home)
