@@ -1053,7 +1053,7 @@ def test_detect_groups_setting_and_manual_mode(tmp_path):
 
 
 @pytest.mark.skipif(not __import__("shutil").which("exiftool"), reason="ExifTool absent")
-def test_local_folder_source_end_to_end(tmp_path):
+def test_local_folder_source_end_to_end(tmp_path, gps_photo):
     """"Local folder" source: photos read (date, GPS), thumbnails, then tags and description written in an
     XMP file next to the photo, and removed when the detection is rejected. The photo is never modified."""
     import json
@@ -1064,8 +1064,7 @@ def test_local_folder_source_end_to_end(tmp_path):
     from taxonero.pipeline import Analysis, Box, Candidate, Decision
     from taxonero.worker import Worker
 
-    photos = Path(__file__).parent.parent / "dev" / "photos"
-    src = photos / "inat_141438356.jpg"                    # GPS west of Greenwich: negative longitude
+    src = gps_photo                                        # GPS west of Greenwich: negative longitude
     root = tmp_path / "photos"
     (root / "2024" / "sortie").mkdir(parents=True)
     shutil.copy(src, root / "2024" / "sortie" / "busard.jpg")
@@ -1173,13 +1172,13 @@ def _tag_roundtrip(src, file_name):
 
 
 @pytest.mark.skipif(not __import__("shutil").which("exiftool"), reason="ExifTool absent")
-def test_darktable_source(tmp_path):
+def test_darktable_source(tmp_path, gps_photo):
     """darktable: photos of library.db (database never modified), sidecars photo.jpg.xmp and photo_01.jpg.xmp of a
     duplicate, darktablerc settings checked."""
     import shutil
     from pathlib import Path
     from taxonero.sources.darktable import Darktable
-    src_photo = Path(__file__).parent.parent / "dev" / "photos" / "inat_141438356.jpg"
+    src_photo = gps_photo
     photos = tmp_path / "photos"
     photos.mkdir()
     shutil.copy(src_photo, photos / "busard.jpg")
@@ -1202,14 +1201,14 @@ def test_darktable_source(tmp_path):
 
 
 @pytest.mark.skipif(not __import__("shutil").which("exiftool"), reason="ExifTool absent")
-def test_lightroom_source(tmp_path):
+def test_lightroom_source(tmp_path, gps_photo):
     """Lightroom Classic: photos of the catalog (virtual copy counted once), photo.xmp next to a RAW,
     photo.jpg.xmp for a JPEG (reported: Lightroom does not read it), catalog locked by an open Lightroom."""
     import shutil
     import sqlite3
     from pathlib import Path
     from taxonero.sources.lightroom import CatalogLocked, Lightroom
-    src_photo = Path(__file__).parent.parent / "dev" / "photos" / "inat_141438356.jpg"
+    src_photo = gps_photo
     photos = tmp_path / "Photos"
     (photos / "2024").mkdir(parents=True)
     shutil.copy(src_photo, photos / "2024" / "busard.nef")   # JPEG named .nef: ExifTool reads its content
@@ -1235,7 +1234,7 @@ def test_lightroom_source(tmp_path):
 
 
 @pytest.mark.skipif(not __import__("shutil").which("exiftool"), reason="ExifTool absent")
-def test_rawtherapee_and_rapidraw_sources(tmp_path):
+def test_rawtherapee_and_rapidraw_sources(tmp_path, gps_photo):
     """RawTherapee: sidecar name and XMP sync read in its options file. RapidRAW: photo.xmp (or
     existing photo.XMP), sync read in settings.json."""
     import json
@@ -1243,7 +1242,7 @@ def test_rawtherapee_and_rapidraw_sources(tmp_path):
     from pathlib import Path
     from taxonero.sources.rapidraw import RapidRaw
     from taxonero.sources.rawtherapee import RawTherapee
-    src_photo = Path(__file__).parent.parent / "dev" / "photos" / "inat_141438356.jpg"
+    src_photo = gps_photo
     photos = tmp_path / "photos"
     photos.mkdir()
     shutil.copy(src_photo, photos / "busard.jpg")
@@ -3086,7 +3085,7 @@ def test_exiftool_found_in_the_installer_copy_without_the_launcher(tmp_path, mon
 
 
 @pytest.mark.skipif(not __import__("shutil").which("exiftool"), reason="ExifTool absent")
-def test_two_folders_as_two_sources(tmp_path):
+def test_two_folders_as_two_sources(tmp_path, gps_photo):
     """Several sources: a folder added next to the main one. Same file name in both (no id clash), each photo read
     and written in its own source, records kept per source, deletions checked per source; removing the source hides
     its photos, adding it again brings them back with their reviews, and a restart reopens it."""
@@ -3098,7 +3097,7 @@ def test_two_folders_as_two_sources(tmp_path):
     from taxonero.pipeline import Analysis, Box, Candidate, Decision
     from taxonero.worker import Worker
 
-    src = Path(__file__).parent.parent / "dev" / "photos" / "inat_141438356.jpg"
+    src = gps_photo
     a_dir, b_dir = tmp_path / "a", tmp_path / "b"
     for d in (a_dir, b_dir):
         d.mkdir()
