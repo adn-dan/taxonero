@@ -209,7 +209,7 @@ def test_other_sources_card_adds_and_removes_a_folder(page, dev_app, tmp_path, g
     """Settings > Source: a folder added next to Immich, listed with its state, offered as a chip on the Photos page
     once its photos are in, then removed after confirmation."""
     import shutil
-    folder = tmp_path / "garden"
+    folder = tmp_path / ("garden" * 12)   # long path: cut on a phone, whatever the browser
     folder.mkdir()
     shutil.copy(gps_photo, folder / "x.jpg")
     base = page.url.split("#")[0]
