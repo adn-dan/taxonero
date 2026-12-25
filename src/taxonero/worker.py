@@ -66,6 +66,10 @@ DAILY = 86400
 # The marker of a scan is set this long before its start: a photo changed in the source while it was being listed, or
 # a clock a little ahead of the source's, would otherwise be missed for good (listing a photo again changes nothing).
 SCAN_OVERLAP = 120
+# Photo present in Immich, but its preview not generated yet (404): waited for this long (s) without counting a failure.
+# A row of them (large import in progress): the rest of the queue waits for the next cycle.
+IMAGE_WAIT = DAILY
+NOT_READY_PHOTOS = 20
 SCAN_BATCH = 200   # photos of a scan written together
 # Facts of the taxa (facts.py) fetched ahead at each cycle, at most: each one is up to four GBIF or Wikidata requests.
 FACTS_PER_CYCLE = 150
@@ -309,6 +313,7 @@ class Worker:
         # Photos whose image was refused by the source (5xx): cycle in which it happened last. Not asked for again in the
         # same cycle, and last in the queue at the next ones (see _image_failed).
         self._refused: dict[str, int] = {}
+        self._no_image: dict[str, float] = {}   # photos present in their source without an image yet: since when
         self._cycle = 0
         self._cycle_manual = False    # is the running cycle manual ("Sync" button)?
         self._resume_manual = False   # manual cycle stopped by a setting: the loop restarts it as manual
@@ -1222,6 +1227,7 @@ class Worker:
             fetch = lambda r: pool.submit(load, r)
             pending = [fetch(r) for r in rows[:chunk * 2]]
             previous = None
+            not_ready = 0   # photos in a row without an image yet
             refused: dict[str, list] = {}   # source -> its last photos in a row whose image was refused
             try:
                 for i in range(0, len(rows), chunk):
@@ -1237,8 +1243,12 @@ class Worker:
                             items.append((r, fut.result()))
                             self._count_refused(refused.pop(self._owner.get(r["asset_id"], ""), []), db)
                             self._refused.pop(r["asset_id"], None)
+                            self._no_image.pop(r["asset_id"], None)
+                            not_ready = 0
                         except Exception as e:
-                            self._image_failed(r["asset_id"], e, refused, db)
+                            not_ready += self._image_failed(r["asset_id"], e, refused, db)
+                            if not_ready >= NOT_READY_PHOTOS:
+                                raise Unavailable("previews not generated yet by the source") from e
                     del pending[:len(group)]
                     self._timed("download", t0, len(group))
                     if not piped:
@@ -1381,17 +1391,39 @@ class Worker:
         else:
             self._last_done = self._measure(self._speed, self._last_done, len(items))
 
-    def _image_failed(self, aid: str, e: Exception, refused: dict[str, list], db: sqlite3.Connection) -> None:
-        """Image not received. A 5xx answer can come from a photo the source cannot read as well as from an outage:
+    def _image_failed(self, aid: str, e: Exception, refused: dict[str, list], db: sqlite3.Connection) -> bool:
+        """Image not received; True if the photo is there without its image yet. A 5xx answer can come from a photo the source cannot read as well as from an outage:
         nothing is counted until the next photos of the same source tell (OUTAGE_PHOTOS in a row: outage)."""
+        there = False
+        if is_missing(e):
+            try:
+                there = self._still_there(aid)
+            except Exception as err:   # the source does not answer that either: judged on this error
+                e = err
+        if there:
+            self._refused[aid] = self._cycle   # at a next cycle
+            if time.time() - self._no_image.setdefault(aid, time.time()) > IMAGE_WAIT:
+                log.warning("photo %s: still no preview in its source", aid)
+                self._count_failure(aid, e, db)
+            return True
         if not is_server_error(e):
             self._failed(aid, e, db)
-            return
+            return False
         self._refused[aid] = self._cycle
         photos = refused.setdefault(self._owner.get(aid, ""), [])
         photos.append((aid, e))
         if len(photos) >= OUTAGE_PHOTOS:
             raise Unavailable(f"{type(e).__name__}: {e}"[:300]) from e
+        return False
+
+    def _still_there(self, aid: str) -> bool:
+        """Photo whose image answers "not found": True if the source still knows it (Immich has not generated its
+        preview yet), False if it is deleted or in the trash."""
+        try:
+            a = self.client_for(aid).get_asset(aid, missing_ok=True)
+        except FileNotFoundError:   # removed source
+            return False
+        return a is not None and not a.get("isTrashed")
 
     def _count_refused(self, photos: list[tuple], db: sqlite3.Connection) -> None:
         """Images refused while the source answers for others: these photos are to blame."""

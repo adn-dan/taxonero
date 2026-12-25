@@ -501,6 +501,7 @@ def test_analysis_queue_gives_up_and_hides_deleted_photos(tmp_path):
                 400, json={"message": "Not found or no asset.read access"}, request=req))
         return b""
     w.client.thumbnail = thumbnail
+    w.client.get_asset = lambda aid, missing_ok=False: None if aid == "gone" else {"id": aid}
     for aid in ("broken", "gone"):
         w.db.execute("INSERT INTO asset (asset_id) VALUES (?)", (aid,))
     w.db.commit()
@@ -4183,3 +4184,44 @@ def test_retry_after_as_seconds_or_date(monkeypatch):
         header[:] = ["9000", "-3", "nan"]
         fetch("https://api.gbif.org/v1/x")
         assert waits == [60, 0, 4]
+
+
+def test_thumbnail_not_generated_yet_does_not_hide_the_photo(tmp_path):
+    """Immich answers 404 for the thumbnail of a photo it has just received: the photo is there, and comes later. Only
+    one that Immich no longer knows is hidden."""
+    from taxonero import worker
+    errors = {"p0": _http_error(404, text="Asset media not found"), "p1": _http_error(404, text="Asset media not found")}
+    w, state = _image_worker(tmp_path, 4, errors)
+    w.client.get_asset = lambda aid, missing_ok=False: None if aid == "p1" else {"id": aid}
+    w.analyze()
+    assert state() == {"p0": (0, False, False), "p1": (0, False, True), "p2": (0, True, False), "p3": (0, True, False)}
+    assert w.analyze() == 0                                # not again before the next cycle
+    w.new_cycle()
+    w.analyze()
+    assert state()["p0"] == (0, False, False)
+    # Limit: after a day without a thumbnail, counted as a failure, then given up.
+    w._no_image["p0"] -= worker.IMAGE_WAIT + 1
+    for k in (1, 2, 3):
+        w.new_cycle()
+        w.analyze()
+        assert state()["p0"] == (k, False, False)
+    assert w.pending_analysis() == 0
+    # Thumbnail there at last.
+    w.db.execute("UPDATE asset SET fail_count = 0")
+    del errors["p0"]
+    w.new_cycle()
+    w.analyze()
+    assert state()["p0"] == (0, True, False) and not w._no_image
+
+
+def test_many_thumbnails_not_generated_yet_suspend_the_cycle(tmp_path):
+    """Large import in Immich: two requests per photo for the whole queue at every cycle would only slow it down."""
+    from taxonero import worker
+    n = 27
+    errors = {f"p{i}": _http_error(404) for i in range(n)}
+    w, state = _image_worker(tmp_path, n, errors)
+    asked = []
+    w.client.get_asset = lambda aid, missing_ok=False: asked.append(aid) or {"id": aid}
+    with pytest.raises(worker.Unavailable):
+        w.analyze()
+    assert len(asked) == worker.NOT_READY_PHOTOS and all(v == (0, False, False) for v in state().values())
