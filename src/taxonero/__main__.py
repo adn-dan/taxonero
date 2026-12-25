@@ -68,6 +68,7 @@ def main() -> None:
         print(f"{w.scan()} new or changed photos")
     elif args.cmd == "analyze":
         w.check()
+        w.turn_raw_boxes()
         print(f"{w.analyze(args.limit)} photos analysed")
     elif args.cmd == "sync":
         w.check()

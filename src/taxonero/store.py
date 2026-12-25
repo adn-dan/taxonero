@@ -141,6 +141,16 @@ CREATE TABLE IF NOT EXISTS inferred (
     created      REAL NOT NULL
 );
 
+-- Boxes placed by 0.5.6 and earlier on RAW photos, some of them shown lying down at the time: turned with the picture,
+-- then deleted from here, once their file can be read (work/upright.py). Copied at the first start of the version that
+-- shows these photos upright: a box made or moved since is not the same any more, and stays as it is.
+CREATE TABLE IF NOT EXISTS raw_box (
+    id           INTEGER PRIMARY KEY,           -- detection
+    asset_id     TEXT NOT NULL,
+    created_at   REAL,
+    x REAL, y REAL, w REAL, h REAL
+);
+
 -- Main photo chosen by hand for a taxon (otherwise: automatic choice, web.compute_covers).
 CREATE TABLE IF NOT EXISTS cover_choice (
     taxon_key    INTEGER PRIMARY KEY,

@@ -425,9 +425,12 @@ reconnaissance des personnes (`SKIP_PEOPLE` sans effet). Le dossier doit être a
 l'utilisateur du conteneur ; avec `DRY_RUN=true`, rien n'est écrit.
 
 Un RAW pris appareil tourné est affiché et analysé droit. La version 0.5.6 et les précédentes en analysaient certains
-couchés : leurs miniatures sont refaites toutes seules, mais pas leur analyse. Les photos concernées sont listées dans
-**Paramètres > Journal** ; sélectionne-les dans la page Photos, puis **Plus > Ré-analyser** (les détections relues
-restent, mais les cadres tracés ou validés sur l'image couchée sont à refaire).
+couchés. Au premier cycle après la mise à jour, leurs miniatures sont refaites et leurs cadres tournés avec l'image, une
+seule fois ; les espèces et les validations ne changent pas. La base est sauvegardée juste avant, dans
+`data/backups/before-raw-turn-….sqlite`, même avec `BACKUP_KEEP=0` ; cette copie n'est jamais supprimée automatiquement.
+Si une photo n'est pas lisible à ce moment-là (dossier non monté), ses cadres attendent qu'elle le soit. Les photos
+concernées sont listées dans **Paramètres > Journal** : une espèce identifiée sur une image couchée peut être fausse ;
+dans ce cas, sélectionne la photo dans la page Photos, puis **Plus > Ré-analyser** (les détections relues restent).
 
 Les mots-clés déjà présents dans le fichier XMP quand un tag est posé pour la première fois sont les tiens : ils
 restent quand le tag est retiré. Pour les tags posés par la version 0.5.6 et les précédentes, cette information

@@ -531,6 +531,7 @@ class AnalysisPart:
             r = self.db.execute("SELECT lat, lon FROM asset WHERE asset_id = ?", (asset_id,)).fetchone()
             if not r:
                 raise KeyError(asset_id)
+            self.turn_raw_boxes(asset_id)   # reviewed boxes are compared with the new ones
             results = self._analyze_asset(asset_id, r["lat"], r["lon"])
             rows = self._prepare(asset_id, results, auto_threshold(self.db, self.s))
             try:

@@ -26,6 +26,7 @@ from .curation import candidate_filter
 from .work.backup import BackupPart
 from .work.sources import SourcesPart
 from .work.scan import ScanPart
+from .work.upright import UprightPart
 from .work.common import ANALYZER_ID, Busy, DAILY, Interrupted, MAX_FAILURES, Unavailable, log   # noqa: F401  (also imported from here)
 from .work.analysis import AnalysisPart, SKIPPED_NOT, IMAGE_WAIT, NOT_READY_PHOTOS, requeue   # noqa: F401  (also imported from here)
 
@@ -172,7 +173,7 @@ class _TagWriter:
             self.thread.join(1)
 
 
-class Worker(BackupPart, SourcesPart, ScanPart, AnalysisPart):
+class Worker(BackupPart, SourcesPart, ScanPart, AnalysisPart, UprightPart):
     def __init__(self, s: Settings, analyzer: Analyzer | None = None):
         self.s = s
         self.db = store.connect(s.db_path)
@@ -260,6 +261,7 @@ class Worker(BackupPart, SourcesPart, ScanPart, AnalysisPart):
         self.progress: dict = {"running": False, "step": None, "done": 0, "total": 0, "current": None, "step_started": None,
                                "started": None, "finished": None, "error": None}
         self._private_backups()
+        self._note_raw_boxes()
         n = tidy_names(self.db)
         if n:
             log.info("%d common name(s) set back to normal case (e.g. \"DOGS\")", n)
@@ -770,6 +772,7 @@ class Worker(BackupPart, SourcesPart, ScanPart, AnalysisPart):
         try:
             self._step("check")
             report["writable"] = self._check_for_cycle()
+            self._soft(report, "raw_turned", self.turn_raw_boxes)   # before anything that places or compares boxes
             self._step("scan")
             report["scanned"] = self.scan()
             for sid, e in self.scan_errors.items():   # a source that did not answer: the others went on

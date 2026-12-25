@@ -417,9 +417,12 @@ videos and no face recognition (`SKIP_PEOPLE` has no effect). The folder must be
 user; with `DRY_RUN=true`, nothing is written.
 
 A RAW taken with the camera turned is shown and analyzed upright. Version 0.5.6 and earlier analyzed some of them
-lying down: their thumbnails are made again on their own, but not their analysis. The photos concerned are listed in
-**Settings > Logs**; select them on the Photos page, then **More > Re-analyse** (reviewed detections stay, but
-boxes drawn or confirmed on the lying image have to be redrawn).
+lying down. At the first cycle after the update, their thumbnails are made again and their boxes are turned with the
+picture, once; species and reviews do not change. The database is saved just before, in
+`data/backups/before-raw-turn-….sqlite`, even with `BACKUP_KEEP=0`; this copy is never deleted automatically. If a photo
+cannot be read at that time (folder not mounted), its boxes wait until it can. The photos concerned are listed in
+**Settings > Logs**: a species identified on a lying image may be wrong, in which case select the photo on the Photos
+page, then **More > Re-analyse** (reviewed detections stay).
 
 Keywords already in the XMP file when a tag is first set are yours: they stay when the tag is removed. For the tags
 set by version 0.5.6 and earlier, this was not recorded: a keyword of yours identical to the last level of such a tag

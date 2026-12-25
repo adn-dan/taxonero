@@ -4332,7 +4332,7 @@ def test_raw_preview_is_upright(tmp_path, monkeypatch, orientation, size, red, o
     src.close()
 
 
-def test_raw_thumbnails_of_earlier_versions_are_made_again(tmp_path, monkeypatch, caplog):
+def test_raw_thumbnails_of_earlier_versions_are_made_again(tmp_path, monkeypatch):
     import sqlite3
     from taxonero.sources.local import LocalFolder
     from PIL import Image
@@ -4349,16 +4349,212 @@ def test_raw_thumbnails_of_earlier_versions_are_made_again(tmp_path, monkeypatch
     db.execute("PRAGMA user_version = 0")                  # as 0.5.6 leaves it
     db.commit()
     db.close()
-    caplog.set_level("WARNING")
     src = LocalFolder(src.root, tmp_path / "data", dry_run=False)
     assert not raw.exists() and other.exists()
-    assert "1 " in caplog.text and "Re-analyse" in caplog.text   # how to analyse them again, nothing started
     src.thumbnail(aid)
     src.close()
-    caplog.clear()
     src = LocalFolder(src.root, tmp_path / "data", dry_run=False)
-    assert raw.exists() and not caplog.text                # once
+    assert raw.exists()                                    # once
     src.close()
+
+
+BOX = (0.1, 0.2, 0.3, 0.4)
+
+
+def _lying_worker(tmp_path, monkeypatch, orientation=6, preview=None, names=("a.nef",), version=0):
+    """Data folder as 0.5.6 leaves it: a confirmed box on each photo, placed on the preview as it is embedded, and an AI
+    result waiting for the check."""
+    import sqlite3
+    from PIL import Image
+    from taxonero import store
+    from taxonero.config import Settings
+    src, _ = _raw_folder(tmp_path, monkeypatch, orientation, preview or _embedded((600, 400), "left"))
+    exif = Image.Exif()
+    exif[0x0112] = orientation
+    for n in names:
+        if n.endswith(".jpg"):
+            Image.new("RGB", (600, 400)).save(src.root / n, exif=exif)
+        elif n != "a.nef":
+            (src.root / n).write_bytes((src.root / "a.nef").read_bytes())
+    s = Settings(data_dir=tmp_path / "data", gbif_local=False, dashboard_no_auth=True, source="local", photos_dir=src.root)
+    db = store.connect(s.db_path)
+    for a in list(src.iter_assets()):
+        store.upsert_asset(db, a)
+        db.execute("INSERT INTO detection (asset_id, x, y, w, h, source, status, confirmed_by, taxon_key, taxon_rank, score, created_at, reviewed_at) "
+                   "VALUES (?, ?, ?, ?, ?, 'auto', 'confirmed', 'user', 7, 'species', 0.9, 100, 200)", (a["id"], *BOX))
+        db.execute("INSERT INTO inferred VALUES (?, x'00', 100)", (a["id"],))
+    db.execute("DELETE FROM state WHERE key = 'raw_upright'")
+    db.commit()
+    db.close()
+    src.close()
+    sdb = sqlite3.connect(tmp_path / "data" / "local-source.sqlite")
+    sdb.execute(f"PRAGMA user_version = {version}")
+    sdb.commit()
+    sdb.close()
+    return s
+
+
+def _open_worker(s):
+    from taxonero.worker import Worker
+
+    class NoAnalyzer:
+        def analyze(self, *a, **k):
+            return []
+    return Worker(s, analyzer=NoAnalyzer())
+
+
+def _boxes(w):
+    return {r["file_name"]: tuple(round(r[k], 6) for k in "xywh") for r in w.db.execute(
+        "SELECT a.file_name, d.x, d.y, d.w, d.h FROM detection d JOIN asset a USING (asset_id) ORDER BY d.id DESC")}
+
+
+@pytest.mark.parametrize("orientation", range(1, 9))
+def test_boxes_of_lying_raws_follow_the_picture(tmp_path, monkeypatch, orientation):
+    """The box is still around the same part of the picture: checked against the turn Pillow makes of a drawn box."""
+    import io
+    from PIL import Image, ImageDraw
+    im = Image.new("RGB", (600, 400), (0, 0, 255))
+    x, y, bw, bh = BOX
+    ImageDraw.Draw(im).rectangle((600 * x, 400 * y, 600 * (x + bw) - 1, 400 * (y + bh) - 1), fill=(255, 0, 0))
+    buf = io.BytesIO()
+    im.save(buf, "JPEG", quality=95)
+    w = _open_worker(_lying_worker(tmp_path, monkeypatch, orientation, buf.getvalue()))
+    before = dict(w.db.execute("SELECT * FROM detection").fetchone())
+    assert w.turn_raw_boxes() == (1 if orientation > 1 else 0)
+    after = dict(w.db.execute("SELECT * FROM detection").fetchone())
+    shown = Image.open(io.BytesIO(w.client.thumbnail(before["asset_id"])))
+    red = shown.convert("RGB").split()[0].point(lambda v: 255 if v > 128 else 0).getbbox()
+    box = [after["x"] * shown.width, after["y"] * shown.height, (after["x"] + after["w"]) * shown.width, (after["y"] + after["h"]) * shown.height]
+    assert all(abs(a - b) <= 2 for a, b in zip(box, red)), (box, red)
+    assert {k: v for k, v in before.items() if k not in "xywh"} == {k: v for k, v in after.items() if k not in "xywh"}
+    w.client.close()
+
+
+def test_boxes_turned_once_even_after_a_restart(tmp_path, monkeypatch, caplog):
+    caplog.set_level("INFO")
+    s = _lying_worker(tmp_path, monkeypatch)
+    w = _open_worker(s)
+    assert w.db.execute("SELECT count(*) FROM inferred").fetchone()[0] == 0   # made again on the upright picture
+    assert w.run_once() and _boxes(w) == {"a.nef": (0.4, 0.1, 0.4, 0.3)}
+    assert "a.nef" in caplog.text
+    assert w.turn_raw_boxes() == 0
+    w.client.close()
+    w = _open_worker(s)
+    w.run_once()
+    assert w.turn_raw_boxes() == 0 and _boxes(w) == {"a.nef": (0.4, 0.1, 0.4, 0.3)}
+    w.client.close()
+
+
+def test_turning_the_boxes_stopped_halfway_goes_on(tmp_path, monkeypatch):
+    """Stopped after a photo, and in the middle of one (nothing half written): the others are turned at the next start."""
+    import sqlite3
+    from taxonero.worker import Interrupted
+    s = _lying_worker(tmp_path, monkeypatch, names=("a.nef", "b.nef", "c.nef"))
+    w = _open_worker(s)
+    calls, real = [], w._checkpoint
+
+    def stop():
+        calls.append(1)
+        if len(calls) == 2:
+            raise Interrupted()
+        real()
+    w._checkpoint = stop
+    with pytest.raises(Interrupted):
+        w.turn_raw_boxes()
+    turned = (0.4, 0.1, 0.4, 0.3)
+    assert sorted(_boxes(w).values()) == sorted([turned, BOX, BOX])
+    w.db.close()
+    w = _open_worker(s)
+    w.db.execute("CREATE TRIGGER cut BEFORE DELETE ON raw_box BEGIN SELECT RAISE(ABORT, 'power cut'); END")   # box written, not yet noted as done
+    w.db.commit()
+    with pytest.raises(sqlite3.IntegrityError):
+        w.turn_raw_boxes()
+    assert sorted(_boxes(w).values()) == sorted([turned, BOX, BOX])
+    w.db.close()
+    w = _open_worker(s)
+    w.db.execute("DROP TRIGGER cut")
+    w.db.commit()
+    assert w.turn_raw_boxes() == 2 and set(_boxes(w).values()) == {turned}
+    w.client.close()
+
+
+@pytest.mark.parametrize("why,orientation,preview,names,version", [
+    ("own orientation", 6, ((600, 400), "left", 6), ("a.nef",), 0),
+    ("already upright", 6, ((400, 600), "top", None), ("a.nef",), 0),
+    ("camera level", 1, ((600, 400), "top", None), ("a.nef",), 0),
+    ("already opened by a version that shows them upright", 6, ((600, 400), "left", None), ("a.nef",), 1),
+])
+def test_boxes_of_the_other_raws_stay(tmp_path, monkeypatch, why, orientation, preview, names, version):
+    w = _open_worker(_lying_worker(tmp_path, monkeypatch, orientation, _embedded(*preview), names, version))
+    assert w.turn_raw_boxes() == 0 and _boxes(w) == {"a.nef": BOX}
+    assert not w.db.execute("SELECT 1 FROM raw_box").fetchone() and not list((w.s.data_dir / "backups").glob("*"))
+    w.client.close()
+
+
+def test_boxes_of_a_jpeg_stay(tmp_path, monkeypatch):
+    w = _open_worker(_lying_worker(tmp_path, monkeypatch, names=("a.nef", "b.jpg")))
+    assert w.turn_raw_boxes() == 1 and _boxes(w) == {"a.nef": (0.4, 0.1, 0.4, 0.3), "b.jpg": BOX}
+    assert [r[0] for r in w.db.execute("SELECT a.file_name FROM inferred JOIN asset a USING (asset_id)")] == ["b.jpg"]
+    w.client.close()
+
+
+def test_boxes_made_on_the_upright_picture_are_never_turned(tmp_path, monkeypatch):
+    """Drawn, or moved by the user, between the start of the new version and the turn (folder not mounted meanwhile); and
+    a box that gets the id of a deleted one."""
+    s = _lying_worker(tmp_path, monkeypatch, names=("a.nef", "b.nef", "c.nef"))
+    w = _open_worker(s)
+    aid = lambda n: w.client.asset_id(n)
+    away = w.client.root.rename(tmp_path / "away")
+    assert w.turn_raw_boxes() == 0 and set(_boxes(w).values()) == {BOX}       # file out of reach: later
+    add = ("INSERT INTO detection (id, asset_id, x, y, w, h, source, status, created_at) VALUES (?, ?, 0.1, 0.2, 0.3, 0.4, 'manual', 'confirmed', 300)")
+    w.db.execute("UPDATE detection SET x = 0.5 WHERE asset_id = ?", (aid("b.nef"),))
+    last = w.db.execute("SELECT max(id) FROM detection").fetchone()[0]
+    reused = w.db.execute("SELECT asset_id FROM detection WHERE id = ?", (last,)).fetchone()[0]
+    w.db.execute("DELETE FROM detection WHERE id = ?", (last,))
+    w.db.execute(add, (last, reused))
+    w.db.execute(add, (None, aid("a.nef")))
+    w.db.commit()
+    away.rename(w.client.root)
+    w.turn_raw_boxes()
+    rows = [tuple(round(v, 6) for v in r) for r in w.db.execute("SELECT x, y, w, h FROM detection WHERE created_at = 300")]
+    assert rows == [BOX, BOX]
+    if reused != aid("b.nef"):
+        assert w.db.execute("SELECT x FROM detection WHERE asset_id = ?", (aid("b.nef"),)).fetchone()[0] == 0.5
+    assert not w.db.execute("SELECT 1 FROM raw_box").fetchone()
+    w.client.close()
+
+
+def test_database_saved_before_turning_the_boxes(tmp_path, monkeypatch):
+    """Even with the daily backups off. Restored, it is turned again; if it cannot be written, nothing is turned."""
+    import shutil
+    s = _lying_worker(tmp_path, monkeypatch)
+    s.backup_keep = 0
+    w = _open_worker(s)
+    real = w._write_backup
+    w._write_backup = lambda tmp: (_ for _ in ()).throw(OSError("disk full"))
+    with pytest.raises(OSError):
+        w.turn_raw_boxes()
+    assert _boxes(w) == {"a.nef": BOX}
+    w._write_backup = real
+    assert w.turn_raw_boxes() == 1
+    saved = list((s.data_dir / "backups").iterdir())
+    assert len(saved) == 1 and saved[0].name.startswith("before-raw-turn-")
+    w.client.close()
+    w.db.close()
+    for f in s.data_dir.glob("taxonero.sqlite*"):
+        f.unlink()
+    shutil.copy(saved[0], s.db_path)
+    w = _open_worker(s)
+    assert _boxes(w) == {"a.nef": BOX} and w.turn_raw_boxes() == 1 and _boxes(w) == {"a.nef": (0.4, 0.1, 0.4, 0.3)}
+    w.client.close()
+
+
+def test_reanalysis_of_a_lying_raw_turns_its_boxes_first(tmp_path, monkeypatch):
+    """Asked for before the cycle came to it: otherwise the reviewed box, still lying, would not be recognised."""
+    w = _open_worker(_lying_worker(tmp_path, monkeypatch, names=("a.nef", "b.nef")))
+    w.reanalyze(w.client.asset_id("a.nef"))
+    assert _boxes(w) == {"a.nef": (0.4, 0.1, 0.4, 0.3), "b.nef": BOX}
+    w.client.close()
 
 
 def _identify_web(tmp_path, monkeypatch):

@@ -79,16 +79,28 @@ def is_raw(p: Path) -> bool:
     return p.suffix.lower().lstrip(".") in RAW_EXT
 
 
-def _upright(im: Image.Image, meta: dict) -> Image.Image:
-    """Preview embedded in a RAW, turned as the camera was. It follows its own orientation if it has one; otherwise that
-    of the RAW, unless the camera already turned it (portrait preview of a sensor read in landscape)."""
-    if im.getexif().get(ORIENTATION):
-        return ImageOps.exif_transpose(im)
+def _raw_turn(im: Image.Image, meta: dict) -> int:
+    """Orientation of the RAW its embedded preview has to be given, 0 if none: a preview with an orientation of its own
+    follows it, and the camera may have turned it already (portrait preview of a sensor read in landscape). 0.5.6 and
+    earlier did not make this turn."""
     turned = meta.get("Orientation")
     w, h = meta.get("ImageWidth") or 3, meta.get("ImageHeight") or 2
-    if turned in (5, 6, 7, 8) and (im.width - im.height) * (w - h) < 0:
-        return im
-    return im.transpose(TRANSPOSE[turned]) if turned in TRANSPOSE else im
+    if turned not in TRANSPOSE or im.getexif().get(ORIENTATION) or (turned >= 5 and (im.width - im.height) * (w - h) < 0):
+        return 0
+    return turned
+
+
+def _upright(im: Image.Image, meta: dict) -> Image.Image:
+    """Preview embedded in a RAW, turned as the camera was."""
+    turn = _raw_turn(im, meta)
+    return im.transpose(TRANSPOSE[turn]) if turn else ImageOps.exif_transpose(im)
+
+
+def turned_box(turn: int, x: float, y: float, w: float, h: float) -> tuple[float, float, float, float]:
+    """Normalised box of a picture, on the same picture after TRANSPOSE[turn]."""
+    right, below = max(0.0, 1 - x - w), max(0.0, 1 - y - h)   # margins on the other two sides
+    return {2: (right, y, w, h), 3: (right, below, w, h), 4: (x, below, w, h), 5: (y, x, h, w), 6: (below, x, h, w),
+            7: (below, right, h, w), 8: (y, right, h, w)}[turn]
 
 
 def ext_sidecar(p: Path) -> Path:
@@ -147,22 +159,19 @@ class FileSource:
         self._odd_names: set[str] = set()
 
     def _forget_lying_raws(self) -> None:
-        """Once: 0.5.6 and earlier ignored the orientation of the RAW files. Their thumbnails are made again; their
-        analysis is not started again without being asked for, the log says which photos may need it."""
-        if self.db.execute("PRAGMA user_version").fetchone()[0] >= 1:
+        """Once: 0.5.6 and earlier ignored the orientation of the RAW files, their thumbnails are made again. The boxes are
+        turned by the worker (work/upright.py). user_version: 0 as these versions leave it, 2 once done; 1 comes from a
+        development version, which showed the photos upright without turning the boxes: which ones were placed since is
+        unknown, they are left alone."""
+        version = self.db.execute("PRAGMA user_version").fetchone()[0]
+        self._boxes_unsure = version == 1
+        if version:
             return
-        turned = []
-        for r in self.db.execute("SELECT asset_id, path, meta FROM file").fetchall():
+        for r in self.db.execute("SELECT asset_id, path FROM file").fetchall():
             if is_raw(Path(r["path"])):
                 for side in SIZES.values():
                     (self.thumbs / f"{r['asset_id']}-{side}.jpg").unlink(missing_ok=True)
-                if json.loads(r["meta"] or "{}").get("Orientation") in TRANSPOSE:
-                    turned.append(r["path"].rpartition("/")[2])
-        if turned:
-            log.warning("%d RAW photo(s) taken with the camera turned may have been analysed lying down. To analyse again: "
-                        "select them in Photos, then More > Re-analyse. Files: %s%s", len(turned), ", ".join(turned[:50]),
-                        "…" if len(turned) > 50 else "")
-        self.db.execute("PRAGMA user_version = 1")
+        self.db.execute("PRAGMA user_version = 2")
         self.db.commit()
 
     # -- to be specified by each source --------------------------------------------------------------------------
@@ -320,17 +329,30 @@ class FileSource:
 
     # -- images ----------------------------------------------------------------------------------------------
 
+    def _embedded(self, p: Path) -> Image.Image:
+        """The largest JPEG embedded in a RAW by the camera, as it is."""
+        for tag in ("JpgFromRaw", "PreviewImage", "OtherImage"):
+            if out := self._binary(p, tag):
+                return Image.open(io.BytesIO(out))
+        raise ValueError(f"RAW without an embedded preview: {p.name}")
+
     def _image(self, p: Path, meta: dict | None = None) -> Image.Image:
         """Image of the file; of a RAW, upright. meta: metadata already read, if any (READ_TAGS)."""
-        if is_raw(p):   # RAW: the largest JPEG embedded by the camera
-            for tag in ("JpgFromRaw", "PreviewImage", "OtherImage"):
-                out = self._binary(p, tag)
-                if out:
-                    if not meta:
-                        meta = (self.et.read([str(p)], READ_TAGS) or [{}])[0]
-                    return _upright(Image.open(io.BytesIO(out)), meta)
-            raise ValueError(f"RAW without an embedded preview: {p.name}")
-        return Image.open(p)
+        if not is_raw(p):
+            return Image.open(p)
+        im = self._embedded(p)
+        return _upright(im, meta or (self.et.read([str(p)], READ_TAGS) or [{}])[0])
+
+    def was_lying(self, asset_id: str) -> int | None:
+        """Turn (see turned_box) between the picture 0.5.6 and earlier showed and the one shown now, 0 if it is the same.
+        None: photo not known here, or file out of reach."""
+        p = self._path(asset_id)
+        if p is None or not p.is_file():
+            return None
+        if not is_raw(p) or self._boxes_unsure:
+            return 0
+        meta = self._meta(asset_id) or (self.et.read([str(p)], READ_TAGS) or [{}])[0]
+        return _raw_turn(self._embedded(p), meta) if meta.get("Orientation") in TRANSPOSE else 0
 
     def _meta(self, asset_id: str) -> dict:
         with self._lock:
