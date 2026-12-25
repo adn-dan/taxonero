@@ -1817,8 +1817,8 @@ class Worker:
     def _both_phases(self, report: dict, allowed) -> None:
         """Analysis in two phases running at the same time, each with its bar. The AI part ("ai" thread, its own
         database connection) goes through the queue at full GPU speed and stores its results; this thread checks
-        them against GBIF as they arrive and saves the photos. When the AI part has nothing left, the models leave
-        the GPU and the check finishes on its own. Both stop at ANALYSIS_MAX_MINUTES (the loop starts the next
+        them against GBIF as they arrive and saves the photos. When the AI part has nothing left, the check finishes on
+        its own (models: see _end_of_queue). Both stop at ANALYSIS_MAX_MINUTES (the loop starts the next
         cycle right away, models still loaded if the queue is not empty)."""
         ai_n = self.pending_ai() if allowed() and not self.analysis_paused else 0
         geo_n = self.pending_geo() if allowed() else 0
@@ -1857,11 +1857,10 @@ class Worker:
         tags = _TagWriter(self) if not self.writes_paused() and any(c.writable for _, c in self.all_sources()) else None
         try:
             while True:
-                if thread and not thread.is_alive():   # AI part over: GPU given back, the check goes on alone
+                if thread and not thread.is_alive():   # AI part over: the check goes on alone
                     thread = None
                     self.progress["active"] = ["geo"]
-                    if not self.pending_ai() or self.analysis_paused:
-                        self.unload_models()
+                    self._end_of_queue()
                     self._step("geo", self.pending_geo())
                 if time.monotonic() >= deadline:
                     report["more"] = True
@@ -1894,8 +1893,7 @@ class Worker:
                 report["tags_written"] = tags.done
             report["inferred"] = ai["n"]
             self.progress["active"] = None
-        if not self.pending_ai() or self.analysis_paused:
-            self.unload_models()
+        self._end_of_queue()
         if isinstance(ai["error"], Unavailable):
             log.warning("analysis suspended until the next cycle: %s", ai["error"])
             report["paused"] = str(ai["error"])
@@ -1954,6 +1952,14 @@ class Worker:
             self._resume_manual = self._resume_pending = True
             self._wake.set()
 
+    def _end_of_queue(self) -> None:
+        """Nothing left for the models. On a GPU they stay for models_idle_minutes (unload_idle; 0: always), another
+        photo or an Identify request may follow. On the CPU that setting frees nothing by itself: their memory is given
+        back now, unless they are always kept. A pause removes them in any case."""
+        idle = self._device == "cpu" and self.s.models_idle_minutes > 0
+        if self.analysis_paused or (idle and not self.pending_ai()):
+            self.unload_models()
+
     def unload_models(self) -> None:
         with self._analyzer_lock:
             if self._analyzer is None or self._device is None:   # analyser provided from outside (tests)
@@ -1961,7 +1967,7 @@ class Worker:
             device, self._stages_kept = self._device, {**self._stages_kept, **getattr(self._analyzer, "timings", {})}
             self._analyzer = None
         hardware.release(device)
-        log.info("analysis paused: models removed from memory")
+        log.info("models removed from memory")
 
     def start_manual(self) -> bool:
         """Start a full cycle in the background; False if a cycle is already running."""

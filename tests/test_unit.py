@@ -2910,7 +2910,7 @@ def test_presence_from_one_faceted_search_per_area():
     assert tx.occurrences_near(1, 45.0, 5.0, 5.0) == 50 and len(Http.calls) == 2   # cached in the database
 
 
-def test_two_phase_analysis_frees_the_gpu_before_the_geographic_check(tmp_path, monkeypatch):
+def test_two_phase_analysis_frees_the_models_before_the_geographic_check(tmp_path, monkeypatch):
     """run_once: the AI part ("ai" thread, its own connection) and the geographic check run at the same time; when
     the AI part is over the models are released and the check finishes alone. Same detections as the analysis in
     one go, two progress counters, nothing left waiting. An AI result kept across a restart is checked without
@@ -2960,6 +2960,8 @@ def test_two_phase_analysis_frees_the_gpu_before_the_geographic_check(tmp_path, 
     monkeypatch.setattr(two, "check", lambda: True)
     unloads, overlap, threads = [], [], set()
     monkeypatch.setattr(two, "unload_models", lambda: unloads.append(two.progress.get("active")))
+    monkeypatch.setattr(type(two), "decider", two.decider)      # the analyser of this test, without GBIF
+    two._device = "cpu"
     real_decide, real_analyze = two.decide, two.analyze
     monkeypatch.setattr(two, "analyze", lambda *a, **k: threads.add(threading.current_thread().name) or real_analyze(*a, **k))
     seen = []
@@ -2975,7 +2977,7 @@ def test_two_phase_analysis_frees_the_gpu_before_the_geographic_check(tmp_path, 
     report = two.run_once(manual=True)
     assert (report["inferred"], report["analyzed"]) == (12, 12)
     assert threads == {"ai"} and overlap                       # AI in its thread, the check alongside
-    assert unloads and unloads[0] == ["geo"]                   # models released once the AI part is over
+    assert unloads and unloads[0] == ["geo"]                   # on the CPU, models released once the AI part is over
     assert dets(two) == dets(one) and dets(two)
     assert two.db.execute("SELECT count(*) FROM inferred").fetchone()[0] == 0 and two.pending_analysis() == 0
     assert seen[-1] == [[12, 12], [12, 12]]                     # both counters complete
@@ -4128,4 +4130,28 @@ def test_backups_are_private_from_the_start(tmp_path, monkeypatch):
         assert sorted(p.name for p in folder.iterdir()) == [old.name, dest.name]
     finally:
         os.umask(before)
+    w.client.close()
+
+
+@pytest.mark.parametrize("device,minutes,paused,unloaded", [
+    ("cuda", 0, False, False), ("cuda", 5, False, False),   # setting respected: 0 always kept, otherwise _watch_idle_models
+    ("cpu", 5, False, True), ("cpu", 0, False, False),      # CPU: memory given back right away, unless 0
+    ("cuda", 0, True, True), ("cpu", 0, True, True),        # pause button
+])
+def test_models_kept_at_the_end_of_the_queue(tmp_path, monkeypatch, device, minutes, paused, unloaded):
+    from taxonero import hardware
+    s, w = _local_worker(tmp_path, models_idle_minutes=minutes)
+    monkeypatch.setattr(hardware, "release", lambda d: None)
+    w.scan()
+
+    def analyze(infer_only=False, db=None, **k):           # the only batch: the queue is empty afterwards
+        n = db.execute("UPDATE asset SET analyzed_at = 1 WHERE analyzed_at IS NULL").rowcount
+        db.commit()
+        if paused:
+            w.analysis_paused = True
+        return n
+    monkeypatch.setattr(w, "analyze", analyze)
+    w._device = device
+    w._both_phases({"analyzed": 0}, lambda: True)
+    assert w.models_loaded is not unloaded
     w.client.close()

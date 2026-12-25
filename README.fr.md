@@ -41,9 +41,8 @@ plusieurs à la fois. **Tes photos ne sont jamais modifiées.**
   d'Immich, analyse, tags et mise à jour des données locales, avec progression.
 - Analyse en deux phases qui tournent en même temps, chacune avec sa barre : la partie IA (détection,
   identification) parcourt la file à pleine vitesse du GPU pendant que la vérification géographique (GBIF)
-  suit sur ses résultats ; le GPU est libéré dès que la partie IA est finie. La présence
-  autour d'un point coûte une requête GBIF par zone de 1° pour toutes les espèces à la fois (gardée
-  180 jours), et non une par candidat.
+  suit sur ses résultats. La présence autour d'un point coûte une requête GBIF par zone de 1° pour toutes
+  les espèces à la fois (gardée 180 jours), et non une par candidat.
 - Dashboard au style d'Immich (mêmes couleurs, police, barre latérale) : page Photos avec onglets d'état
   (à relire, validées auto, validées par moi, rejetées, sans détection) et menu Groupes (animaux, plantes,
   champignons, chacun avec ses groupes : oiseaux, mammifères…, plusieurs à la fois), et visionneuse plein écran
@@ -252,7 +251,8 @@ taille des lots, et ils se téléchargent pendant le calcul. Résultats identiqu
 l'analyse photo par photo ; sur processeur, grouper n'apporte rien et les photos passent une à une.
 
 Les modèles quittent la mémoire du GPU après 5 minutes sans analyse et sont rechargés à la suivante (`MODELS_IDLE_MINUTES`
-ou **Paramètres > Analyse > Calcul** ; 0 : toujours gardés). Le processus garde son contexte CUDA, une petite partie de
+ou **Paramètres > Analyse > Calcul** ; 0 : toujours gardés). Sur processeur, ils quittent la mémoire dès que la file
+est vide, sauf si le réglage est à 0. Mettre l'analyse en pause les retire tout de suite. Le processus garde son contexte CUDA, une petite partie de
 la mémoire reste donc occupée jusqu'à son arrêt.
 
 Les résultats sont les mêmes sur GPU et sur processeur : tout est calculé en float32 complet. Les GPU

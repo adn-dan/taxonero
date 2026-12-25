@@ -41,8 +41,8 @@ never modified.**
   analyzes them, writes tags and refreshes local data, with a progress bar.
 - Analysis in two phases running at the same time, each with its own progress bar: the AI part (detection,
   identification) goes through the queue at full GPU speed while the geographic check (GBIF) follows on its
-  results; the GPU is released as soon as the AI part is over. Presence around
-  a point costs one GBIF request per 1° area for all species at once (cached 180 days), not one per candidate.
+  results. Presence around a point costs one GBIF request per 1° area for all species at once (cached 180 days), not
+  one per candidate.
 - Dashboard styled like Immich (same colors, font, sidebar): Photos page with status tabs (to review,
   auto-confirmed, confirmed by me, rejected, no detection) and a Groups menu (animals, plants, fungi, each with
   its groups: birds, mammals…, several at once), and a keyboard-driven full-screen viewer;
@@ -248,7 +248,8 @@ the previews of the next photos are downloaded while the models work. Results ar
 photo-by-photo analysis; on the CPU, batching brings nothing and photos go one at a time.
 
 Models leave GPU memory after 5 minutes without analysis and are reloaded for the next one (`MODELS_IDLE_MINUTES`
-or **Settings > Analysis > Compute**; 0: always kept). The process keeps its CUDA context, so a small part of the
+or **Settings > Analysis > Compute**; 0: always kept). On the CPU, they leave memory as soon as the queue is empty,
+unless the setting is 0. Pausing the analysis removes them right away. The process keeps its CUDA context, so a small part of the
 memory stays in use until it stops.
 
 Results are the same on GPU and CPU: everything is computed in full float32. Recent NVIDIA GPUs use TF32
