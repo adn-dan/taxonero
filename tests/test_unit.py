@@ -4560,6 +4560,8 @@ def test_log_masks_the_keys_of_added_sources(tmp_path):
         buf.emit(logging.LogRecord("x", logging.ERROR, "", 1, f"refused with {key}", (), None))
     text = (tmp_path / logbuffer.FILENAME).read_text() + json.dumps(buf.read())
     assert "second-account-key" not in text and "key-just-typed" not in text and "refused with ***" in text
+
+
 def test_article_unreachable_is_not_a_missing_page(tmp_path, monkeypatch):
     import httpx
     from taxonero import store
@@ -4581,3 +4583,9 @@ def test_article_unreachable_is_not_a_missing_page(tmp_path, monkeypatch):
         1: (502, "wiki_unavailable"), 2: (404, "no_page"), 3: (502, "wiki_unavailable")}
 
 
+def test_interface_says_trial_mode_not_dry_run():
+    import re
+    root = Path(__file__).parent.parent / "src" / "taxonero" / "static" / "i18n"
+    left = [(p.stem, k) for p in root.glob("*.json") for k, v in json.loads(p.read_text(encoding="utf-8")).items()
+            if re.search(r"dry[- ]run", v, re.I)]
+    assert not left

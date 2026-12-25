@@ -545,7 +545,7 @@ l'environnement. Les principales :
 taxonero check                 compatibilité avec le serveur Immich
 taxonero scan                  photos nouvelles ou modifiées
 taxonero analyze [--limit N]   détection + identification
-taxonero sync [--apply]        écriture dans Immich (dry-run sans --apply)
+taxonero sync [--apply]        écriture dans Immich (simulation sans --apply)
 taxonero uninstall [--apply]   retire d'Immich tout ce que l'outil y a posé
 taxonero calibrate             seuil d'auto-validation mesuré sur tes relectures
 taxonero reanalyze SCOPE       remet en file : failed (en échec), outdated (autre version des modèles), all
