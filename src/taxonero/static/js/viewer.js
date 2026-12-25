@@ -72,7 +72,7 @@ function drawViewer() {
   const a = cur(); if (!a) { leaveViewer(); return; }
   $('#vdone').hidden = true;
   setNavTitle(curDet()?.taxon ? shortName(curDet().taxon) : a.file_name || t('nav.photos'));
-  $('#v-title').textContent = `${V.i + 1} / ${V.list.length} · ${a.kind === 'VIDEO' ? `▶ ${t('video.keyframe')} · ` : ''}${a.file_name || ''}`
+  $('#v-title').textContent = `${viewerCount()} · ${a.kind === 'VIDEO' ? `▶ ${t('video.keyframe')} · ` : ''}${a.file_name || ''}`
     + (a.source_label ? ` · ${a.source_label}` : '');   // several sources: where it comes from
   $('#v-immich').hidden = !a.immich_link; if (a.immich_link) $('#v-immich').href = a.immich_link;
   $('#v-prev').style.visibility = V.i > 0 ? '' : 'hidden';
@@ -81,6 +81,11 @@ function drawViewer() {
   drawBoxes(); drawInfo();
 }
 
+/* "12 / 3,480": place in the whole list of the filter, not among the photos loaded so far (pages, jump in the timeline). */
+function viewerCount() {
+  const grid = V.list === P.assets, n = V.i + 1 + (grid ? P.base : 0);
+  return `${fmtN(n)} / ${fmtN(grid ? Math.max(P.counts[P.filter] ?? 0, P.base + V.list.length) : V.list.length)}`;
+}
 /* Display of the photo, like the Immich viewer: the thumbnail (already cached from the grid) right
    away, at the size of the screen, then the preview as soon as it is loaded; neighbouring photos are preloaded.
    Never the previous image under the title and the boxes of the new one. */

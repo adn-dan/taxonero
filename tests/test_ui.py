@@ -1384,3 +1384,13 @@ def test_article_missing_or_unreachable(page):
     assert not page.errors, page.errors
 
 
+def test_viewer_counts_the_photos_of_the_filter(page):
+    _photo_viewer(page)
+    page.evaluate("P.counts[P.filter] = 1234; P.base = 100; drawViewer()")
+    i = page.evaluate("V.i")
+    title = page.text_content("#v-title")
+    assert title.startswith(page.evaluate(f"`${{fmtN({101 + i})}} / ${{fmtN(1234)}} ·`")), title
+    page.evaluate("P.base = 0; openViewer([P.assets[0]], 0)")       # another list: its own length
+    assert page.text_content("#v-title").startswith("1 / 1 ·")
+
+
