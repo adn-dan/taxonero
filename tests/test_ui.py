@@ -1279,3 +1279,22 @@ def test_taxon_picker_messages_order_and_one_character(page):
     page.click("#taxpick .actions button")
     page.wait_for_function("window.picked === null")
     assert not page.errors, page.errors
+
+
+def _settings(page, tab="source"):
+    page.goto(page.url.split("#")[0] + "#settings")
+    page.wait_for_selector("#settab-general")
+    page.click(f"#settab-{tab}")
+
+
+def test_photos_gone_at_once_shown_in_the_settings(page):
+    _settings(page)
+    assert page.locator(".gonecard").count() == 0
+    sent = []
+    page.route("**/api/sources/gone", lambda r: (sent.append(r.request.post_data_json), r.fulfill(json={"ok": True})))
+    page.evaluate("STATE.status.gone = [{ id: 's1', label: 'NAS <b>', n: 25, of: 40 }]; renderSettings()")
+    text = page.inner_text(".gonecard")
+    assert "NAS <b>" in text and "25" in text and "40" in text
+    page.click(".gonecard [data-gone]")
+    page.wait_for_function("$('.gonecard button').disabled")
+    assert sent == [{"id": "s1"}] and not page.errors, page.errors

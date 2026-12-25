@@ -4439,3 +4439,55 @@ def test_exiftool_that_no_longer_answers_is_restarted(tmp_path, monkeypatch):
     assert "no answer" in out["error"] and out["killed"]
     assert len(out["read"]) == 2
     et.close()
+
+
+def _folder_of(tmp_path, n, gone):
+    """Folder source with n photos, `gone` of them in a sub-folder."""
+    from PIL import Image
+    from taxonero.config import Settings
+    from taxonero.worker import Worker
+    ph = tmp_path / "ph"
+    (ph / "nas").mkdir(parents=True)
+    for i in range(n):
+        Image.new("RGB", (8, 8)).save(ph / ("nas" if i < gone else ".") / f"{i}.jpg")
+    s = Settings(data_dir=tmp_path / "data", gbif_local=False, dashboard_no_auth=True, source="local", photos_dir=ph)
+    w = Worker(s, analyzer=object())
+    w.check(), w.scan()
+    return s, w, ph
+
+
+def test_folder_unmounted_does_not_hide_its_photos(tmp_path, caplog):
+    s, w, ph = _folder_of(tmp_path, 40, 25)
+    hidden = lambda: w.db.execute("SELECT count(*) FROM asset WHERE missing_at IS NOT NULL").fetchone()[0]
+    (ph / "nas").rename(tmp_path / "unmounted")
+    (ph / "nas").mkdir()
+    w.reconcile(force=True)
+    assert hidden() == 0 and "25 of 40" in caplog.text
+    with _web(s, w) as web:
+        assert web.get("/api/status").json()["gone"] == [{"id": "", "label": w.source_label("") or "local", "n": 25, "of": 40}]
+        # Back again: nothing left to say.
+        (ph / "nas").rmdir()
+        (tmp_path / "unmounted").rename(ph / "nas")
+        w.reconcile(force=True)
+        assert web.get("/api/status").json()["gone"] == [] and hidden() == 0
+        # Really deleted: hidden once the user says so, at the next cycle.
+        (ph / "nas").rename(tmp_path / "unmounted")
+        w.reconcile(force=True)
+        assert hidden() == 0
+        assert web.post("/api/sources/gone", json={"id": ""}).status_code == 200
+        w.reconcile()
+        assert hidden() == 25 and web.get("/api/status").json()["gone"] == []
+        # Agreed for those only: the next ones are held back again.
+        (tmp_path / "unmounted").rename(ph / "nas")
+        w.reconcile(force=True)
+        assert hidden() == 0
+        (ph / "nas").rename(tmp_path / "unmounted")
+        w.reconcile(force=True)
+        assert hidden() == 0
+
+
+def test_a_few_deleted_photos_are_still_hidden(tmp_path):
+    s, w, ph = _folder_of(tmp_path, 40, 5)
+    for f in (ph / "nas").iterdir():
+        f.unlink()
+    assert w.reconcile(force=True) == {"missing": 5, "back": 0}

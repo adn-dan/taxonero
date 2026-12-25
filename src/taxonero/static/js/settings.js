@@ -264,6 +264,18 @@ function extraCard(m) {
         ${fields}<input id="xsrc-label" placeholder="${esc(t('xsrc.label'))}" aria-label="${esc(t('xsrc.label'))}">
         <button class="btn primary" id="xsrc-add">${t('xsrc.add_btn')}</button></div></div></section>`;
 }
+/* Many photos missing at once from a source: held back by the server (Worker._too_many_gone), to confirm here. */
+function goneCard() {
+  return (STATE.status?.gone || []).map(g => `<section class="card gonecard" role="alert"><div class="setrow"><div class="lbl">⚠️ ${esc(t('gone.text', g))}</div>
+    <div class="ctl"><button class="btn" data-gone="${esc(g.id)}">${t('gone.accept')}</button></div></div></section>`).join('');
+}
+function bindGone() {
+  $$('#settings [data-gone]').forEach(b => b.onclick = async () => {
+    b.disabled = true;
+    try { await api('/api/sources/gone', { method: 'POST', body: JSON.stringify({ id: b.dataset.gone }) }); toast(t('gone.accepted')); }
+    catch (e) { toast(t('set.refused', { msg: esc(e.message) })); b.disabled = false; }
+  });
+}
 function bindExtra() {
   if (!$('#xsrccard')) return;
   const done = async r => { SRC = r; renderSettings(); loadStatus(); };
@@ -446,7 +458,7 @@ function renderSettings() {
   // Each language in its own language; "names only" if the interface is not translated (fallback: French).
   const opt = l => `${langName(l, l)}${l !== LANG && langName(l) !== langName(l, l) ? ` (${langName(l)})` : ''}${hasUI(l) ? '' : ` · ${t('set.lang.names_only')}`}`;
   // Tabs: each group of settings goes in the SET_TAB tab (Analysis by default).
-  const tabs = { source: sourceCard(SRC) + immichCard(IMM) + extraCard(SRC) + undoCard(), analysis: '', validation: '', models: modelsCard(MODELS), logs: logsCard(),
+  const tabs = { source: goneCard() + sourceCard(SRC) + immichCard(IMM) + extraCard(SRC) + undoCard(), analysis: '', validation: '', models: modelsCard(MODELS), logs: logsCard(),
     general: `<section class="card"><h2>${t('set.group.display')}</h2><div class="setrow"><div class="lbl"><b>${t('set.lang')}</b>
     <div class="sub">${t('set.lang.sub')}</div></div>
     <div class="ctl"><select id="set-lang" class="pill" aria-label="${esc(t('set.lang'))}">${langs.map(l => `<option value="${esc(l)}"${l === LANG ? ' selected' : ''}>${esc(opt(l))}</option>`).join('')}</select></div></div>
@@ -475,6 +487,7 @@ function renderSettings() {
   bindImmich();
   bindSource();
   bindExtra();
+  bindGone();
   bindLogs();
   bindUndo();
   showSetAnchor();

@@ -70,6 +70,8 @@ SCAN_OVERLAP = 120
 # A row of them (large import in progress): the rest of the queue waits for the next cycle.
 IMAGE_WAIT = DAILY
 NOT_READY_PHOTOS = 20
+# Photos missing at once from a source beyond which they are not hidden without asking; looked at again every hour.
+GONE_MIN, GONE_SHARE, GONE_CHECK = 20, 0.2, 3600
 SCAN_BATCH = 200   # photos of a scan written together
 # Facts of the taxa (facts.py) fetched ahead at each cycle, at most: each one is up to four GBIF or Wikidata requests.
 FACTS_PER_CYCLE = 150
@@ -639,7 +641,7 @@ class Worker:
             store.set_state(self.db, "sources", json.dumps(self.extra_specs))
             self.db.execute("UPDATE asset SET missing_at = ? WHERE source = ? AND missing_at IS NULL", (time.time(), sid))
             self.db.commit()
-            for key in ("last_scan", "last_scan_video", "last_reconcile"):
+            for key in ("last_scan", "last_scan_video", "last_reconcile", "gone"):
                 store.set_state(self.db, self._key(key, sid), "")   # added again: everything listed again
         if client:
             _close_later(client.close)
@@ -737,7 +739,7 @@ class Worker:
             store.set_state(self.db, "source", json.dumps({"source": source, "photos_dir": str(self.s.photos_dir),
                                                            "catalog_path": str(self.s.catalog_path or "")}))
             _close_later(old.close)
-            for key in ("last_scan", "last_scan_video", "last_reconcile"):
+            for key in ("last_scan", "last_scan_video", "last_reconcile", "gone"):
                 store.set_state(self.db, key, "")   # new source: list everything again at the next cycle
         log.info("photo source: %s %s", source, source_path(self.s) or self.s.immich_url)
         return {"source": source, "writable": self.client.writable, **self.client.status()}
@@ -981,6 +983,35 @@ class Worker:
                 out = {k: (out or {}).get(k, 0) + v for k, v in r.items()}
         return out
 
+    def _too_many_gone(self, sid: str, gone: list[str], of: int) -> bool:
+        """A large part of the photos missing at once (sub-folder not mounted, library moved) is not taken for a deletion:
+        nothing is hidden, the dashboard says so and asks (accept_gone). Videos no longer listed since they were
+        disabled do not count."""
+        key, ok = self._key("gone", sid), self._key("gone_ok", sid)
+        if gone and not self.s.analyze_videos:
+            videos = {r[0] for r in self.db.execute("SELECT asset_id FROM asset WHERE source = ? AND kind = 'VIDEO'", (sid,))}
+            gone = [a for a in gone if a not in videos]
+        abnormal = len(gone) >= GONE_MIN and len(gone) > of * GONE_SHARE and store.get_state(self.db, ok) != "1"
+        store.set_state(self.db, ok, "")
+        store.set_state(self.db, key, json.dumps({"n": len(gone), "of": of}) if abnormal else "")
+        if abnormal:
+            log.warning("%s: %d of %d photos missing at once, none hidden. Folder not mounted? If they were deleted, "
+                        "confirm it in Settings", self.source_label(sid), len(gone), of)
+        return abnormal
+
+    def gone_waiting(self, db) -> list[dict]:
+        """Sources whose missing photos wait for an answer (see _too_many_gone)."""
+        return [{"id": sid, "label": self.source_label(sid) or self.s.source, **json.loads(v)}
+                for sid, _ in self.all_sources() if (v := store.get_state(db, self._key("gone", sid)))]
+
+    def accept_gone(self, sid: str, db) -> None:
+        """The missing photos were deleted: hidden at the next cycle."""
+        if sid not in dict(self.all_sources()):
+            raise KeyError(sid)
+        store.set_state(db, self._key("gone_ok", sid), "1")
+        store.set_state(db, self._key("last_reconcile", sid), "")
+        self._wake.set()
+
     def _reconcile_source(self, sid: str, client, force: bool) -> dict | None:
         key = self._key("last_reconcile", sid)
         last = float(store.get_state(self.db, key) or 0)
@@ -1002,6 +1033,9 @@ class Worker:
             log.warning("%s returns no photo: deletion check skipped", self.source_label(sid))
             return None
         gone = [a for a, m in local.items() if a not in present and m is None]
+        if self._too_many_gone(sid, gone, sum(m is None for m in local.values())):
+            store.set_state(self.db, key, str(time.time() - DAILY + GONE_CHECK))
+            return None
         back = [a for a, m in local.items() if a in present and m is not None]
         now = time.time()
         self.db.executemany("UPDATE asset SET missing_at = ? WHERE asset_id = ?", [(now, a) for a in gone])

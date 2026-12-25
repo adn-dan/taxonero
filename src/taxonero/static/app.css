@@ -133,6 +133,7 @@ code.perm { padding: 2px 8px; border-radius: 999px; background: var(--surface-2)
 code.perm.on { background: color-mix(in srgb, var(--ok) 15%, var(--surface)); color: var(--ok); }
 code.perm.off { background: color-mix(in srgb, var(--bad) 15%, var(--surface)); color: var(--bad); }
 .settings .card { padding: 4px 20px; } .settings h2 { font-size: 15px; font-weight: 500; margin: 16px 0 4px; }
+.gonecard .lbl { color: var(--warn); }
 .undocounts { font-weight: 500; margin: 12px 0 8px; } #undocard .immst { margin-top: 10px; } #undocard .warnline { color: var(--warn); font-size: 13px; margin: 8px 0; }
 .undoconfirm { display: block; font-size: 13px; margin: 10px 0; } .undoconfirm input { display: block; margin-top: 6px; font: inherit; padding: 6px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--ink); max-width: 240px; width: 100%; }
 .undopaused { border-top: 1px solid var(--line); margin-top: 14px; padding-top: 4px; } .undopaused .btn { margin-top: 8px; } #undo-go:disabled { opacity: .5; cursor: not-allowed; }

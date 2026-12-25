@@ -203,6 +203,7 @@ def create_app(s: Settings, worker: Worker | None = None, token: str | None = No
             # Those of the added sources too, named (a second account refused, a folder gone).
             "warnings": w.client.warnings + [f"{x['label']}: {m}" for x in extra for m in x["warnings"]],
             "errors": w.client.errors + [f"{x['label']}: {m}" for x in extra for m in x["errors"]],
+            "gone": w.gone_waiting(db),   # many photos missing at once: not hidden, to confirm
             "sources": ([{"id": "main", "label": w.source_label("") or s.source}] if w.main_configured else [])
             + [{"id": x["id"], "label": x["label"]} for x in extra] if extra else [],
             # Photos to analyse (except skipped photos: people, RAW paired with a JPG, videos if disabled).

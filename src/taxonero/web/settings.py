@@ -170,6 +170,18 @@ def register(app, c) -> None:
             fail(409, "cycle_running", str(e))
         return get_sources()
 
+    class GoneIn(BaseModel):
+        id: str = ""
+
+    @app.post("/api/sources/gone", dependencies=[Depends(auth)])
+    def accept_gone(body: GoneIn):
+        """Photos missing in number, held back by the deletion check: they were deleted, hide them."""
+        try:
+            w.accept_gone(body.id, db)
+        except KeyError:
+            fail(404, "unknown_source", "unknown source")
+        return {"ok": True}
+
     class SourceIn(BaseModel):
         source: str | None = None
         path: str | None = None   # photo folder or application library, depending on the source
