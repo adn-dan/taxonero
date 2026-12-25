@@ -1,23 +1,18 @@
-"""Dashboard tests in a real browser (Playwright + Firefox), on the dev Immich and a copy of the
-dev database, simulated identification. They catch what API tests do not see: a JavaScript error,
+"""Dashboard tests in a real browser (Playwright + Firefox), on an Immich in memory and a made-up library, or the dev
+ones (see conftest.py), simulated identification. They catch what API tests do not see: a JavaScript error,
 a missing script file, a page that no longer shows, an overflow on a phone.
 
     pip install -e '.[dev]' && playwright install firefox
 
-Skipped if Playwright, Firefox or the dev Immich are missing."""
+Skipped if Playwright or Firefox are missing."""
 
 import socket
 import threading
 import time
-from pathlib import Path
 
 import pytest
 
-from conftest import DEV_READY
-
 sync_api = pytest.importorskip("playwright.sync_api")
-pytestmark = pytest.mark.skipif(not DEV_READY, reason="dev Immich not initialised")
-PHOTO = next(iter(sorted((Path(__file__).parent.parent / "dev" / "photos").glob("inat_*.jpg"))), None)
 
 
 @pytest.fixture
@@ -59,7 +54,8 @@ def page(request, browser, base_url):
     ctx = browser.new_context(viewport={"width": w, "height": h}, locale="fr-FR", bypass_csp=True)
     pg = ctx.new_page()
     pg.errors = []
-    pg.on("pageerror", lambda e: pg.errors.append(str(e)))
+    # Firefox reports the requests it cancels when a page is left or reloaded: not an error of the dashboard.
+    pg.on("pageerror", lambda e: None if "operation was aborted" in str(e) else pg.errors.append(str(e)))
     pg.goto(base_url)
     pg.wait_for_selector("#syncline, #server", state="attached")
     yield pg
@@ -106,10 +102,9 @@ def test_family_page_from_species_page(page):
     _no_overflow(page)
 
 
-@pytest.mark.skipif(PHOTO is None, reason="no test photo (dev/fetch_dataset.py)")
-def test_identify_shows_result_and_map(page):
+def test_identify_shows_result_and_map(page, gps_photo):
     page.goto(page.url.split("#")[0] + "#identify")
-    page.set_input_files("#idfile", str(PHOTO))
+    page.set_input_files("#idfile", str(gps_photo))
     page.wait_for_selector(".idcard")
     page.wait_for_selector("#idmore .rmap.leaflet-container", timeout=20000)
     assert "compact" in page.get_attribute("#idzone", "class")
@@ -202,13 +197,13 @@ def test_settings_tabs(page):
 
 
 @pytest.mark.skipif(not __import__("shutil").which("exiftool"), reason="ExifTool absent")
-def test_other_sources_card_adds_and_removes_a_folder(page, dev_app, tmp_path):
+def test_other_sources_card_adds_and_removes_a_folder(page, dev_app, tmp_path, gps_photo):
     """Settings > Source: a folder added next to Immich, listed with its state, offered as a chip on the Photos page
     once its photos are in, then removed after confirmation."""
     import shutil
     folder = tmp_path / "garden"
     folder.mkdir()
-    shutil.copy(PHOTO, folder / "x.jpg")
+    shutil.copy(gps_photo, folder / "x.jpg")
     base = page.url.split("#")[0]
     page.goto(base + "#settings")
     page.wait_for_selector("#xsrccard")
@@ -517,11 +512,14 @@ def test_viewer_boxes_draw_and_edit(page):
     # ×2 zoom on the bottom-right corner of the selected box (it stays in place), then that corner dragged by 40 px
     d = page.evaluate("curDet()")
     page.evaluate(f"(() => {{ const b = $('#photo').getBoundingClientRect(); zoomAt(b.left + {d['x'] + d['w']} * b.width, b.top + {d['y'] + d['h']} * b.height, 2) }})()")
-    page.wait_for_function("pz.getScale() > 1.9")
+    # the original has replaced the preview (boxes redrawn) and the corner handle is where it will be grabbed
+    page.wait_for_function("pz.getScale() > 1.9 && $('#photo').dataset.full === cur().asset_id && $('#photo').complete")
+    corner = page.wait_for_function("""([x, y]) => { const b = $('#photo').getBoundingClientRect(), c = [b.left + x * b.width, b.top + y * b.height, b.width];
+        return document.elementFromPoint(c[0] - 1, c[1] - 1)?.closest('.a9s-corner-handle-bottomright') && c; }""", arg=[d["x"] + d["w"], d["y"] + d["h"]]).json_value()
+    page.mouse.move(corner[0] - 1, corner[1] - 1)
     page.wait_for_timeout(200)
-    corner = page.evaluate(f"(() => {{ const b = $('#photo').getBoundingClientRect(); return [b.left + {d['x'] + d['w']} * b.width, b.top + {d['y'] + d['h']} * b.height, b.width] }})()")
-    page.mouse.move(corner[0] - 1, corner[1] - 1); page.mouse.down(); page.mouse.move(corner[0] + 40, corner[1] + 40, steps=8); page.mouse.up()
-    page.wait_for_timeout(800)
+    with page.expect_response(lambda r: r.request.method == "PUT"):
+        page.mouse.down(); page.mouse.move(corner[0] + 40, corner[1] + 40, steps=8); page.mouse.up()
     put = [s for s in sent if s[0] == "PUT"]
     assert put, sent
     b = put[0][2]
@@ -582,23 +580,23 @@ def test_groups_menu_kinds_and_groups_add_up(page):
     assert page.is_hidden("#ptools .pmenu[data-for=groups]")
     page.click("#ptools [data-menu=groups]")
     page.click("#ptools label:has(input[data-kind=plant])")
-    page.wait_for_function("P.kinds === 'plant' && P.counts.all === P.kindCounts.plant")
+    page.wait_for_function("P.kinds === 'plant' && P.counts.all === P.kindCounts.plant && P.done === P.seq")
     assert "kinds=plant" in page.url
     assert page.is_visible("#ptools .pmenu[data-for=groups]")                  # stays open while choosing
     assert "Plantes" in page.inner_text("#ptools [data-menu=groups]")
     gid = page.evaluate("groupTree().find(k => k.id === 'animal').kids[0].g.id")
     page.click(f"#ptools label:has(input[data-g={gid}])")                      # a group of animals, with the plants
-    page.wait_for_function(f"P.group === '{gid}' && P.kinds === 'plant' && P.counts.all > P.kindCounts.plant")
+    page.wait_for_function(f"P.group === '{gid}' && P.kinds === 'plant' && P.counts.all > P.kindCounts.plant && P.done === P.seq")
     page.click("#ptools label:has(input[data-kind=animal])")                   # all the animals: the kind replaces its groups
-    page.wait_for_function("P.kinds === 'animal,plant' && P.group === ''")
+    page.wait_for_function("P.kinds === 'animal,plant' && P.group === '' && P.done === P.seq")
     assert page.is_checked(f"#ptools input[data-g={gid}]")
     page.click(f"#ptools label:has(input[data-g={gid}])")                      # all animals but this group
-    page.wait_for_function(f"P.kinds === 'plant' && P.group !== '' && !P.group.split(',').includes('{gid}')")
+    page.wait_for_function(f"P.kinds === 'plant' && P.group !== '' && !P.group.split(',').includes('{gid}') && P.done === P.seq")
     page.wait_for_function("document.querySelector('#ptools input[data-kind=animal]').indeterminate")
     page.keyboard.press("Escape")
     assert page.is_hidden("#ptools .pmenu[data-for=groups]")
     page.goto(base + "#photos?filter=all&kinds=animal,plant")                 # from the address
-    page.wait_for_function("P.kinds === 'animal,plant' && P.counts.all > 0")
+    page.wait_for_function("P.kinds === 'animal,plant' && P.done === P.seq")   # this list shown, not the previous one
     page.click("#ptools [data-menu=groups]")
     page.click("#ptools [data-clear]")
     page.wait_for_function("P.kinds === '' && P.group === '' && !location.hash.includes('kinds')")

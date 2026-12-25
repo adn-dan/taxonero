@@ -1,7 +1,7 @@
-"""Integration test against the dev Immich (dev/docker-compose.yml + dev/bootstrap.sh).
+"""Synchronisation from end to end, against an Immich in memory by default, or the real dev one with TAXONERO_TEST_DEV=1
+(see conftest.py): only the latter shows the behaviour of Immich itself.
 
 Checks that sync is idempotent and that uninstall restores exactly the user state.
-Skipped if dev/.env.dev is missing.
 
 Immich 3.3.5 can lose a write if the next one arrives during the XMP sidecar write job of the
 previous one (see README, "Known limitations"). The fixed WRITE_GAP is usually enough, not on a loaded
@@ -11,17 +11,16 @@ each check (/queues endpoint, admin only and still "Alpha": used here only).
 
 import json
 import time
-from pathlib import Path
 
 import httpx
 import pytest
 
+from conftest import DEV
 from taxonero import store
 from taxonero.immich.client import ImmichClient
 from taxonero.sync import BLOCK_START, WRITE_GAP, Syncer
 
-ENV = Path(__file__).parent.parent / "dev" / ".env.dev"
-pytestmark = pytest.mark.skipif(not ENV.exists(), reason="dev Immich not initialised")
+GAP = WRITE_GAP if DEV else 0.0   # the write race is Immich's: nothing to wait for with the one in memory
 
 PARUS = {"gbif_key": 9705453, "scientific_name": "Parus major", "rank": "species",
          "lineage": {"kingdom": "Animalia", "class": "Aves", "order": "Passeriformes", "family": "Paridae",
@@ -40,7 +39,7 @@ def _idle(c: httpx.Client, timeout: float = 60) -> None:
         busy = sum(q["statistics"][k] for q in c.get("/queues").json() if q["name"] in QUEUES
                    for k in ("active", "waiting", "delayed"))
         calm = calm + 1 if not busy else 0
-        if calm >= 2:
+        if calm >= 2 or not DEV:
             return
         time.sleep(0.25)
     raise TimeoutError("Immich job queues still busy")
@@ -50,7 +49,7 @@ class PatientSyncer(Syncer):
     """Syncer that waits, before each write, for the previous one to be fully processed by Immich."""
 
     def __init__(self, *args, admin: httpx.Client, **kwargs):
-        super().__init__(*args, **kwargs)
+        super().__init__(*args, **{"write_gap": GAP, **kwargs})
         self._admin = admin
 
     def _write(self, asset_id: str, fn, *args) -> None:
@@ -58,15 +57,10 @@ class PatientSyncer(Syncer):
         super()._write(asset_id, fn, *args)
 
 
-def _env() -> dict:
-    return dict(line.split("=", 1) for line in ENV.read_text().splitlines() if "=" in line and not line.startswith("#"))
-
-
 @pytest.fixture
-def admin():
-    """Dev admin session, to simulate the user's manual actions."""
-    env = _env()
-    url = env["IMMICH_URL"] + "/api"
+def admin(immich_env):
+    """Admin session, to simulate the user's manual actions."""
+    url = immich_env["IMMICH_URL"] + "/api"
     tok = httpx.post(f"{url}/auth/login", json={"email": "dev@example.invalid", "password": "dev-password"}).json()["accessToken"]
     with httpx.Client(base_url=url, headers={"Authorization": f"Bearer {tok}"}) as c:
         _reset(c)
@@ -81,12 +75,12 @@ def _reset(c: httpx.Client) -> None:
             c.delete(f"/tags/{t['id']}")
     aid = c.post("/search/metadata", json={"size": 1}).json()["assets"]["items"][0]["id"]
     c.put(f"/assets/{aid}", json={"description": ""})
-    time.sleep(WRITE_GAP)
+    time.sleep(GAP)
     _idle(c)
 
 
-def test_sync_idempotent_and_uninstall_restores(admin, tmp_path):
-    env = _env()
+def test_sync_idempotent_and_uninstall_restores(admin, tmp_path, immich_env):
+    env = immich_env
     client = ImmichClient(env["IMMICH_URL"], env["IMMICH_API_KEY"], dry_run=False)
     assert client.check(), client.errors
     asset = next(client.iter_assets())
@@ -100,7 +94,7 @@ def test_sync_idempotent_and_uninstall_restores(admin, tmp_path):
     admin.put(f"/tags/{user_tag_id}/assets", json={"ids": [aid]}).raise_for_status()
     # In production, SETTLE_SECONDS prevents writing right after a change by the user
     # (Immich race); here it is disabled and only the minimum gap is respected.
-    time.sleep(WRITE_GAP)
+    time.sleep(GAP)
     _idle(admin)
 
     db = store.connect(tmp_path / "t.sqlite")
@@ -144,7 +138,7 @@ def test_dashboard_undo_keeps_user_data_and_stops_writes(admin, dev_app):
     user_tag = admin.put("/tags", json={"tags": ["Perso/Jardin"]}).raise_for_status().json()
     user_id = next(t["id"] for t in user_tag if t["value"] == "Perso/Jardin")
     admin.put(f"/tags/{user_id}/assets", json={"ids": [aid]}).raise_for_status()
-    time.sleep(WRITE_GAP)
+    time.sleep(GAP)
     _idle(admin)
     w.db.execute("DELETE FROM detection")
     store.save_taxon(w.db, PARUS["gbif_key"], json.dumps(PARUS))
@@ -192,10 +186,10 @@ def test_dashboard_undo_keeps_user_data_and_stops_writes(admin, dev_app):
     assert c.post("/api/immich/resume-writes").json()["paused"] is False
 
 
-def test_tags_deleted_by_hand_then_resync_then_uninstall(admin, tmp_path):
+def test_tags_deleted_by_hand_then_resync_then_uninstall(admin, tmp_path, immich_env):
     """Tool tags deleted by hand in Immich, then created again by the sync (new ids): the removal must
     still remove everything, without targeting the old ids (400 from Immich, tags left in place)."""
-    env = _env()
+    env = immich_env
     client = ImmichClient(env["IMMICH_URL"], env["IMMICH_API_KEY"], dry_run=False)
     assert client.check(), client.errors
     aid = next(client.iter_assets())["id"]
@@ -211,7 +205,7 @@ def test_tags_deleted_by_hand_then_resync_then_uninstall(admin, tmp_path):
     _idle(admin)
     admin.delete(f"/tags/{next(t['id'] for t in nature() if t['value'] == 'Nature')}").raise_for_status()
     admin.put(f"/assets/{aid}", json={"description": ""}).raise_for_status()
-    time.sleep(WRITE_GAP)
+    time.sleep(GAP)
     _idle(admin)
     assert not nature()
 

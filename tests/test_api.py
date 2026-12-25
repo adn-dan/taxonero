@@ -1,14 +1,10 @@
-"""Dashboard API against the dev Immich, on a copy of the dev database; simulated identification
-(no model loaded). Skipped if the dev Immich or its database are not available."""
+"""Dashboard API against an Immich in memory and a made-up library, or the dev ones (see conftest.py); simulated
+identification (no model loaded)."""
 
 import json
 import sqlite3
 
 import pytest
-
-from conftest import DEV_READY
-
-pytestmark = pytest.mark.skipif(not DEV_READY, reason="dev Immich not initialised")
 
 
 @pytest.fixture
@@ -348,24 +344,22 @@ def test_healthz_reports_stalled_loop(client, dev_app):
     assert c.get("/healthz").status_code == 503
 
 
-def test_immich_key_never_sent_to_browser(client):
+def test_immich_key_never_sent_to_browser(client, immich_env):
     c, _ = client
-    from conftest import ENV
-    key = dict(l.split("=", 1) for l in ENV.read_text().splitlines() if "=" in l and not l.startswith("#"))["IMMICH_API_KEY"]
+    key = immich_env["IMMICH_API_KEY"]
     r = c.get("/api/immich")
     assert key not in r.text and r.json()["key_hint"] == key[-4:]
     assert r.json()["from_env"] == {"url": True, "key": True} and r.json()["status"]["code"] == "ok"
 
 
-def test_immich_connection_from_dashboard(dev_app, monkeypatch):
+def test_immich_connection_from_dashboard(dev_app, monkeypatch, immich_env):
     """Without IMMICH_URL or IMMICH_API_KEY: startup possible, connection entered in the dashboard, tested before
     being saved, then picked up again at restart."""
     from fastapi.testclient import TestClient
-    from conftest import ENV
     from taxonero.config import Settings
     from taxonero.web import create_app
     from taxonero.worker import Worker
-    env = dict(l.split("=", 1) for l in ENV.read_text().splitlines() if "=" in l and not l.startswith("#"))
+    env = immich_env
     monkeypatch.delenv("IMMICH_URL")
     monkeypatch.delenv("IMMICH_API_KEY")
     s, _ = dev_app
