@@ -1277,6 +1277,32 @@ def test_keyword_shared_by_two_tags_stays_until_the_last_one(tmp_path):
     assert keywords() == [["Parus major"], ["Animals|Aves|Paridae|Parus major"]]
     src.untag_assets(renamed, [aid])                       # was Taxonero's from the start
     assert keywords() == [[], []]
+def test_slow_keyword_reading_does_not_hold_back_the_other_photos(tmp_path):
+    """Drive slow to answer while a tag is set: the dashboard can still look up another photo."""
+    import threading
+    src, et, root, keywords = _keyword_source(tmp_path, "a.jpg", "b.jpg")
+    et.write(str(root / "a.jpg.xmp"), ["-XMP-dc:Subject=jardin"])
+    real, reading, go = src.et.read, threading.Event(), threading.Event()
+
+    def slow(*a, **k):
+        reading.set()
+        go.wait(10)
+        return real(*a, **k)
+    src.et.read = slow
+    tagging = threading.Thread(target=src.bulk_tag, args=([TIT], [src.asset_id("a.jpg")]))
+    tagging.start()
+    assert reading.wait(10)
+    other = threading.Thread(target=src.get_asset, args=(src.asset_id("b.jpg"),))
+    other.start()
+    other.join(2)
+    waited = other.is_alive()
+    go.set()
+    tagging.join(10), other.join(10)
+    assert not waited and keywords() == [["jardin", "Parus major"], ["Nature|Aves|Paridae|Parus major"]]
+    src.close()
+    et.close()
+
+
     src.close()
     et.close()
 

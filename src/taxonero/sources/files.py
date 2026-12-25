@@ -419,9 +419,9 @@ class FileSource:
                 raise FileNotFoundError(aid)
             ours, todo = self._written_as(self._tags_of(aid)), []
             wanted = sorted(self._written_as(tag_ids))
+            found = [(side, self._keywords(side)) for side in self._sidecars(p)]   # before the lock: a slow drive would hold back the dashboard
             with self._lock:
-                for side in self._sidecars(p):
-                    there = self._keywords(side)
+                for side, there in found:
                     missing = [(f, k) for f, k in wanted if k not in there[f]]
                     todo.append((side, missing))
                     self.db.executemany("INSERT OR IGNORE INTO user_keyword VALUES (?, ?, ?, ?)",
