@@ -18,7 +18,7 @@ from .. import store, traits
 from ..autoconfirm import auto_blockers, auto_threshold, blocked_groups, group_of
 from ..config import Settings
 from ..curation import candidate_filter
-from ..taxonomy import TAXON_VERSION, Taxonomy, to_json, unglue
+from ..taxonomy import Taxonomy, to_json, unglue
 from ..worker import Worker
 
 log = logging.getLogger(__name__)
@@ -113,15 +113,9 @@ def make_context(s: Settings, w: Worker, desktop: bool) -> SimpleNamespace:
             raise HTTPException(401, headers={"WWW-Authenticate": 'Basic realm="taxonero"'})
 
     def taxon(key: int | None) -> dict | None:
-        t = store.load_taxon(db, key) if key else None
-        if t and t.get("v", 0) < TAXON_VERSION:
-            # Old format (without multilingual names or Wikispecies): enriched again on the fly.
-            fresh = tx.match(t["scientific_name"], kingdom=t.get("lineage", {}).get("kingdom"))
-            if fresh and fresh.gbif_key == key:
-                store.save_taxon(db, key, to_json(fresh))
-                db.commit()
-                t = store.load_taxon(db, key)
-        return t
+        """Record as saved, never fetched here: a page must not wait for GBIF nor fail with it. A record in an older
+        format is updated by the cycle (Worker.refresh_taxa)."""
+        return store.load_taxon(db, key) if key else None
 
     def public_on() -> bool:
         """Public identification page open: the setting, and never on the desktop (local window, session token)."""

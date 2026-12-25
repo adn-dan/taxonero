@@ -792,7 +792,13 @@ class Worker:
                 continue
             self.db.commit()
             self._checkpoint()
-            t = self.tx.match(data["scientific_name"], kingdom=data.get("lineage", {}).get("kingdom"))
+            try:
+                t = self.tx.match(data["scientific_name"], kingdom=data.get("lineage", {}).get("kingdom"))
+            except httpx.HTTPError as e:
+                if is_outage(e):
+                    raise
+                log.debug("record of %s not updated", data["scientific_name"], exc_info=True)   # the others go on
+                continue
             if t and t.gbif_key == r["gbif_key"]:
                 store.save_taxon(self.db, t.gbif_key, to_json(t))
                 n += 1

@@ -4056,3 +4056,40 @@ def test_folder_scan_stopped_halfway_forgets_no_photo(tmp_path):
     w.scan()
     assert w.db.execute("SELECT count(*) FROM asset").fetchone()[0] == 8
     w.client.close()
+
+
+def test_old_record_is_shown_without_network(tmp_path, monkeypatch):
+    """Record saved in an older format while GBIF is down: the pages show it as it is; the cycle updates it."""
+    import json
+    import httpx
+    from taxonero import store
+    from taxonero.taxonomy import TAXON_VERSION, Taxon, Taxonomy
+    s, w = _local_worker(tmp_path)
+    for key, name in ((1, "Parus major"), (2, "Turdus merula"), (3, "Erithacus rubecula")):
+        store.save_taxon(w.db, key, json.dumps({"scientific_name": name, "rank": "species", "lineage": {"class": "Aves"}}))
+    w.db.execute("INSERT INTO asset (asset_id, people) VALUES ('a', 0)")
+    w.db.execute("INSERT INTO detection (asset_id, x, y, w, h, source, status, taxon_key, taxon_rank, score, created_at) "
+                 "VALUES ('a', 0, 0, 1, 1, 'auto', 'confirmed', 1, 'species', .9, 0)")
+    w.db.commit()
+
+    def down(self, *a, **k):
+        raise httpx.ConnectError("down")
+    monkeypatch.setattr(Taxonomy, "match", down)
+    with _web(s, w) as web:
+        r = web.get("/api/assets/a")
+        assert r.status_code == 200 and r.json()["detections"][0]["taxon"]["scientific_name"] == "Parus major"
+        assert web.get("/api/species").status_code == 200
+
+    # Cycle: every old record is updated, even after one GBIF refuses; an outage stops there (next cycle).
+    def match(self, name, kingdom=None):
+        if name == "Parus major":
+            raise _http_error(400, "https://api.gbif.org/v1/species/match")
+        return Taxon({"Turdus merula": 2, "Erithacus rubecula": 3}[name], name, "species", v=TAXON_VERSION)
+    monkeypatch.setattr(Taxonomy, "match", match)
+    monkeypatch.setattr(Taxonomy, "articles_stale", lambda self, data: False)
+    assert w.refresh_taxa() == 2
+    assert [store.load_taxon(w.db, k).get("v", 0) for k in (1, 2, 3)] == [0, TAXON_VERSION, TAXON_VERSION]
+    monkeypatch.setattr(Taxonomy, "match", down)
+    with pytest.raises(httpx.ConnectError):
+        w.refresh_taxa()
+    w.client.close()
