@@ -290,6 +290,9 @@ details.names summary:hover { color: var(--ink-2); }
 #tip { position: fixed; pointer-events: none; background: var(--surface); color: var(--ink); border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; font-size: 12px;
        box-shadow: 0 6px 18px rgba(0,0,0,.16); display: none; z-index: 2200; }
 .group { margin-bottom: 20px; overflow: hidden; }
+/* Groups of a single species, side by side after the others. */
+.solos { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(210px, 45%), 1fr)); gap: 16px; } .solos .group { margin: 0; }
+.solos .group > header { flex-wrap: wrap; gap: 0 10px; } .solos .spgrid2 { grid-template-columns: 1fr; }
 .group > header { display: flex; align-items: baseline; gap: 10px; padding: 12px 18px; border-left: 6px solid var(--gc);
   background: color-mix(in srgb, var(--gc) 9%, var(--surface)); border-bottom: 1px solid var(--gc-soft); }
 .group > header h2 { margin: 0; font-size: 17px; font-weight: 500; }

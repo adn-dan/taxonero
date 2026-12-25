@@ -1462,3 +1462,14 @@ def test_settings_cards_are_spaced(page):
     assert gaps and min(gaps) >= 12, gaps
 
 
+def test_small_groups_share_a_row(page):
+    _go(page, "#species")
+    page.wait_for_selector("#species .group")
+    page.evaluate("""() => { const mk = (k, c, n) => Array.from({ length: n }, (_, i) => ({ taxon_key: 1e6 * k + i, n: 3, cover: SP.all[0].cover,
+          taxon: { scientific_name: `Sp ${k} ${i}`, rank: 'species', vernacular: {}, lineage: { kingdom: 'Animalia', phylum: 'Chordata', class: c } } }));
+        SP.all = [...mk(1, 'Mammalia', 1), ...mk(2, 'Aves', 9), ...mk(3, 'Reptilia', 1), ...mk(4, 'Insecta', 1)]; SP.kinds = SP.group = ''; SP.mode = 'grid'; renderSpecies(); }""")
+    tops = page.evaluate("$$('#species .group').map(g => [g.querySelectorAll('.sptile').length, Math.round(g.getBoundingClientRect().top), g.getBoundingClientRect().width])")
+    assert len(tops) == 4 and tops[0][0] == 9
+    small = [x for x in tops if x[0] == 1]
+    assert len({t for _, t, _ in small}) < len(small)      # several on the same row
+    _no_overflow(page)

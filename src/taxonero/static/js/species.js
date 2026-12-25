@@ -201,7 +201,7 @@ function renderSpecies() {
     ${shown.length ? '' : `<div class="empty">${t('species.no_match')}</div>`}`;
   // Grid: by group. Tree: all the branches, from kingdom to species (Animals, Plants, Fungi…).
   h += SP.mode === 'tree' ? renderKingdoms(shown)
-    : groupsFor(shown.map(s => s.taxon)).map(g => renderGroup(g, shown.filter(s => groupOf(s.taxon) === g))).join('');
+    : renderGroups(groupsFor(shown.map(s => s.taxon)).map(g => [g, shown.filter(s => groupOf(s.taxon) === g)]));
   root.innerHTML = h;
   $('#spsort').value = SP.sort;
   $('#spsort').onchange = e => { SP.sort = e.target.value; renderSpecies(); };
@@ -314,6 +314,11 @@ function renderKingdoms(list) {
       <header><h2>${KINGDOM_ICON[name] || (g ? g.icon : '')} ${title}</h2><span class="n">${t('count.species', { n: sub.length })} · ${t('count.photos', { n: photos })}</span></header>
       <div class="body"><div class="tree">${treeLevels(sub, ['phylum', 'class', 'order', 'family'])}</div></div></section>`;
   }).join('');
+}
+/* Several groups of a single species: side by side after the others, instead of a band each. */
+function renderGroups(groups) {
+  const solo = groups.filter(([, l]) => l.length === 1), draw = gs => gs.map(([g, l]) => renderGroup(g, l)).join('');
+  return solo.length < 2 ? draw(groups) : draw(groups.filter(([, l]) => l.length !== 1)) + `<div class="solos">${draw(solo)}</div>`;
 }
 function renderGroup(g, list) {
   if (!list.length) return '';
