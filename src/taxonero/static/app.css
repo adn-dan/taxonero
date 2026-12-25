@@ -766,7 +766,12 @@ main:has(#v-photos.on #ptimeline:not([hidden])) { padding-right: 60px; }
 .tpres { display: flex; flex-direction: column; max-height: 40vh; overflow-y: auto; margin: 8px 0; }
 .tpres button { text-align: left; border: 0; background: none; padding: 8px 10px; border-radius: 8px; cursor: pointer; font: inherit; color: var(--ink); }
 .tpres button:hover, .tpres button:focus-visible, .tpres button.sel { background: var(--surface-2); }
-#taxpick .actions { display: flex; justify-content: flex-end; }
+#taxpick .actions, #keyshelp .actions { display: flex; justify-content: flex-end; }
+#keyshelp { border: 1px solid var(--line); border-radius: 14px; padding: 18px; width: min(460px, 92vw); background: var(--surface); color: var(--ink); }
+#keyshelp::backdrop { background: rgba(0,0,0,.45); }
+#keyshelp h2 { margin: 0 0 4px; font-size: 18px; font-weight: 500; } #keyshelp .sub { font-size: 13px; margin: 0; }
+#keyshelp dl { display: grid; grid-template-columns: max-content 1fr; gap: 8px 16px; margin: 14px 0; font-size: 14px; } #keyshelp dd { margin: 0; }
+#keyshelp kbd { font: 12px/1 ui-monospace, monospace; padding: 3px 7px; border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 6px; background: var(--surface-2); }
 @media (max-width: 1000px) {
   .notphone { display: none; } .onlyphone { display: flex; flex-direction: column; gap: 4px; }
   #selbar { padding: 0 8px; } #selbar > b { margin-right: 0; font-size: 13px; }

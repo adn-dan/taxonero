@@ -1462,6 +1462,28 @@ def test_settings_cards_are_spaced(page):
     assert gaps and min(gaps) >= 12, gaps
 
 
+def test_keyboard_shortcuts_help(page):
+    page.wait_for_function("LANG === 'fr' && t('keys.title') !== 'keys.title'")
+    page.keyboard.press("?")
+    page.wait_for_selector("#keyshelp[open]")
+    text = page.inner_text("#keyshelp")
+    assert "valider" in text and "?" in text and page.locator("#keyshelp dt").count() >= 13
+    page.keyboard.press("Escape")
+    page.wait_for_function("!$('#keyshelp').open")
+    _photo_viewer(page)
+    page.keyboard.press("?")
+    page.wait_for_selector("#keyshelp[open]")
+    page.keyboard.press("x")                               # the keys do nothing behind it
+    page.keyboard.press("Enter")
+    assert page.evaluate("V.open && curDet().status") == "pending"
+    page.wait_for_function("!$('#keyshelp').open")          # Enter: its Close button
+    page.keyboard.press("Escape")
+    page.wait_for_function("!V.open")
+    page.fill("#gsearch", "")
+    page.type("#gsearch", "?")
+    assert not page.evaluate("$('#keyshelp').open") and not page.errors, page.errors
+
+
 def test_small_groups_share_a_row(page):
     _go(page, "#species")
     page.wait_for_selector("#species .group")

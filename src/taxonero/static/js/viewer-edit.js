@@ -14,12 +14,25 @@ function keepFocusInViewer(e) {
 }
 
 /* keyboard */
+/* "?": every shortcut, from the line under the viewer (viewer.keys) and the title of the Draw button. */
+function showKeys() {
+  const dlg = $('#keyshelp'), draw = t('viewer.draw').match(/^(.*?)\s*[(（](.+)[)）]$/);
+  const rows = t('viewer.keys').split(' · ').map(x => x.match(/^((?:<kbd>.*?<\/kbd>|–)+)\s*(.*)$/)).filter(Boolean).map(m => [m[1], m[2]]);
+  if (draw) rows.splice(3, 0, [`<kbd>${draw[2]}</kbd>`, draw[1]]);
+  rows.push(['<kbd>?</kbd>', t('keys.title')]);
+  dlg.innerHTML = `<form method="dialog"><h2 id="kh-title">${t('keys.title')}</h2><p class="sub">${t('keys.sub')}</p>
+    <dl>${rows.map(([k, l]) => `<dt>${k}</dt><dd>${l}</dd>`).join('')}</dl><div class="actions"><button class="btn" autofocus>${t('common.close')}</button></div></form>`;
+  dlg.showModal();
+}
 /* Key held down: the keys that change something act once (the arrows go on). Enter too on a button that has the focus:
    the browser would click it again and again. */
 const ONCE = /^(Enter|Delete|[xu0-9])$/i;
 document.addEventListener('keydown', e => {
   if (e.repeat && !['INPUT', 'SELECT', 'TEXTAREA'].includes(e.target.tagName)
     && (ONCE.test(e.key) || (e.key === ' ' && e.target.closest?.('[role=button]')))) { e.preventDefault(); return; }
+  if ($('#keyshelp').open) return;   // closed by its button or Escape, like any dialog
+  if (e.key === '?' && !e.ctrlKey && !e.metaKey && !e.altKey && !['INPUT', 'SELECT', 'TEXTAREA'].includes(e.target.tagName)
+    && !$('#taxpick').open && !$('#locpick').classList.contains('on')) { e.preventDefault(); showKeys(); return; }
   if (CMP.open) { if (!$('#locpick').classList.contains('on')) cmpKey(e); return; }   // comparison open: viewer keys inactive
   if ($('#taxpick').open || $('#locpick').classList.contains('on')) return;   // dialog on top
   if (V.open && e.key === 'Tab') { keepFocusInViewer(e); return; }
