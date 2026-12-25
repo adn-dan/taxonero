@@ -1848,7 +1848,7 @@ def test_settings_unchanged_when_source_unreachable(tmp_path, monkeypatch):
         def close(self):
             self.closed = True
     down = Down()
-    monkeypatch.setattr("taxonero.worker.make_source", lambda _: down)
+    monkeypatch.setattr("taxonero.work.sources.make_source", lambda _: down)
     r = _web(s, w).put("/api/source", json={"source": "immich"})
     assert r.status_code == 502 and r.json()["detail"]["code"] == "source_unreachable"
     assert s.source == "local" and w.client is client and down.closed and not store.get_state(w.db, "source")
@@ -3659,7 +3659,7 @@ def test_backups_keep_no_api_key_of_added_accounts(tmp_path, monkeypatch):
 
         def close(self):
             pass
-    monkeypatch.setattr("taxonero.worker.make_extra", lambda spec, s: Client(spec["key"]))
+    monkeypatch.setattr("taxonero.work.sources.make_extra", lambda spec, s: Client(spec["key"]))
     spec = {"id": "s1", "type": "immich", "url": "http://far", "key": "secret-key-123", "label": ""}
     w.extra_specs, w.extras = [spec], {"s1": Client("secret-key-123")}
     store.set_state(w.db, "sources", json.dumps([spec]))
