@@ -1,4 +1,4 @@
-# Style check, then unit, API and dashboard tests (Firefox), at every push and pull request. No Immich, no AI model:
+# Style check, then unit, API and dashboard tests (Firefox and Chromium), at every push and pull request. No Immich, no AI model:
 # the tests bring an Immich in memory and a made-up library (tests/fake_immich.py, tests/synthetic.py).
 name: tests
 on:
@@ -32,8 +32,12 @@ jobs:
         include:
           - name: unit and API
             files: tests/test_unit.py tests/test_api.py tests/test_live_sync.py
-          - name: dashboard
-            files: tests/test_ui.py
+          - name: dashboard, Firefox
+            files: tests/test_ui.py -k firefox
+            browser: firefox
+          - name: dashboard, Chromium
+            files: tests/test_ui.py -k chromium
+            browser: chromium
     name: ${{ matrix.name }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
@@ -50,8 +54,8 @@ jobs:
         run: |
           pip install torch==2.14.1 torchvision==0.29.1 --index-url https://download.pytorch.org/whl/cpu
           pip install -c constraints.txt -e '.[cpu,dev]'
-      - name: Firefox
-        if: matrix.name == 'dashboard'
-        run: playwright install --with-deps firefox
+      - name: Browser
+        if: matrix.browser
+        run: playwright install --with-deps ${{ matrix.browser }}
       # -rs: a skipped test shows in the log instead of passing for a success
       - run: pytest -q -rs ${{ matrix.files }}

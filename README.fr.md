@@ -587,7 +587,7 @@ PYTHONPATH=src .venv/bin/python dev/screenshots.py   # captures du README et leu
 .venv/bin/python dev/fetch_series.py "Erithacus rubecula:6" "Salamandra salamandra:4"   # séries d'une même espèce
 .venv/bin/python dev/fetch_domestic.py      # animaux domestiques (toujours les mêmes observations)
 ./dev/upload.sh
-.venv/bin/playwright install firefox        # navigateur des tests d'interface
+.venv/bin/playwright install firefox chromium   # navigateurs des tests d'interface
 .venv/bin/pytest                            # unitaires, API et interface, sur un Immich en mémoire et une photothèque inventée
 TAXONERO_TEST_DEV=1 .venv/bin/pytest        # les mêmes contre l'Immich de dev et data/dev/taxonero.sqlite
 .venv/bin/ruff check                        # mêmes règles que le workflow GitHub
@@ -598,7 +598,7 @@ Les tests demandent ExifTool, mais ni l'Immich de dev, ni les modèles d'IA, ni 
 
 Interface : `static/index.html` (structure), `static/app.css`, et `static/js/*.js`, des scripts classiques
 chargés dans l'ordre (pas de build) : `core.js` (langue, navigation, synchronisation), un fichier par page,
-puis `main.js`, seul à lancer du code au démarrage. `tests/test_ui.py` ouvre chaque page dans Firefox
+puis `main.js`, seul à lancer du code au démarrage. `tests/test_ui.py` ouvre chaque page dans Firefox et Chromium
 (Playwright), sur ordinateur et sur téléphone : pas d'erreur JavaScript, pas de débordement en largeur,
 vues Grille et Arbre, fiche latérale, identification avec carte.
 
