@@ -575,6 +575,7 @@ PYTHONPATH=src .venv/bin/python dev/screenshots.py   # README screenshots and th
 .venv/bin/pytest                            # unit, API and interface tests, on an Immich in memory and a made-up library
 TAXONERO_TEST_DEV=1 .venv/bin/pytest        # the same against the dev Immich and data/dev/taxonero.sqlite
 .venv/bin/ruff check                        # same rules as the GitHub workflow
+npx eslint@9.39.5                          # the same for static/js (no installation, no build step)
 ```
 
 The tests need ExifTool, but neither the dev Immich, nor the AI models, nor the network.

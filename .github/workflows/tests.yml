@@ -18,6 +18,11 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install ruff==0.17.8 && ruff check
+  eslint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+      - run: npx --yes eslint@9.39.5
   tests:
     runs-on: ubuntu-latest
     timeout-minutes: 30
