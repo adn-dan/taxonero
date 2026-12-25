@@ -36,6 +36,15 @@ $('#wiki-x').onclick = closeWiki;
 // neighbouring GBIF tiles do not join: each cell is clipped at the edge of its tile, as on GBIF.
 // Single-hue sequential scale, rounded logarithmic classes.
 const RANGE_COLORS = ['#edf8e9', '#bae4b3', '#74c476', '#31a354', '#006d2c'];
+// Dark theme: from dark to light, the most observed cells are always those that stand out from the background.
+const RANGE_COLORS_DARK = ['#0f4a25', '#1f7a3d', '#46a85a', '#8fd694', '#dcf7d6'];
+const darkTheme = matchMedia('(prefers-color-scheme: dark)');
+const rangeColor = k => (darkTheme.matches ? RANGE_COLORS_DARK : RANGE_COLORS)[k];
+darkTheme.addEventListener('change', () => {   // maps already drawn, and their legends
+  HEX_SHOWN.forEach(l => l.redraw());
+  $$('.classes [data-class]').forEach(i => { i.style.background = rangeColor(+i.dataset.class); });
+});
+const HEX_SHOWN = new Set();
 function niceBreaks(max) {
   const nice = [1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000, 50000, 100000, 200000, 500000, 1e6];
   const out = [];
@@ -93,7 +102,7 @@ const HexLayer = L.GridLayer.extend({
       const sx = 4096 / (t.hex + 1), hy = Math.sqrt(3) * sx / 3, k = size.x / 4096, R = sx / 1.5 * k;
       for (const [i, h, nb] of t.cells) {
         hexPath(ctx, i * sx * k, (t.y0 + h * hy) * k, R);
-        ctx.fillStyle = ctx.strokeStyle = RANGE_COLORS[classOf(nb, d.breaks)]; ctx.fill(); ctx.stroke();   // no border, like the local grid
+        ctx.fillStyle = ctx.strokeStyle = rangeColor(classOf(nb, d.breaks)); ctx.fill(); ctx.stroke();   // no border, like the local grid
       }
     }).catch(() => this.drawLocal(ctx, coords, size))   // GBIF injoignable : grille locale
       .finally(() => done(null, tile));
@@ -111,7 +120,7 @@ const HexLayer = L.GridLayer.extend({
         const [cx, cy, , k] = cells[i];
         if (cy < y0 - pad || cy > y0 + span + pad) continue;
         hexPath(ctx, (cx - x0) * world, (cy - y0) * world, R);
-        ctx.fillStyle = ctx.strokeStyle = RANGE_COLORS[k]; ctx.fill(); ctx.stroke();   // outline = fill: no seam
+        ctx.fillStyle = ctx.strokeStyle = rangeColor(k); ctx.fill(); ctx.stroke();   // outline = fill: no seam
       }
       ctx.restore();
     }
@@ -142,6 +151,7 @@ const HexLayer = L.GridLayer.extend({
 });
 async function rangeLayer(key, m, { tooltips = true } = {}) {
   const d = await getRange(key), layer = new HexLayer(d, key);
+  layer.on('add', () => HEX_SHOWN.add(layer)).on('remove', () => HEX_SHOWN.delete(layer));
   layer.breaks = d.breaks; layer.max = d.max; layer.cells = d.cells.length;
   if (tooltips) {
     const tip = L.tooltip({ sticky: true, direction: 'top', offset: [0, -6] });
@@ -154,7 +164,7 @@ async function rangeLayer(key, m, { tooltips = true } = {}) {
 }
 function rangeLegend(br, max) {
   const lo = [1, ...br], hi = [...br.map(b => b - 1), max];
-  return `<div class="classes">${lo.map((l, i) => `<span><i style="background:${RANGE_COLORS[i]}"></i>${l === hi[i] ? fmtN(l) : `${fmtN(l)}–${fmtN(hi[i])}`}</span>`).join('')}</div>`;
+  return `<div class="classes">${lo.map((l, i) => `<span><i data-class="${i}" style="background:${rangeColor(i)}"></i>${l === hi[i] ? fmtN(l) : `${fmtN(l)}–${fmtN(hi[i])}`}</span>`).join('')}</div>`;
 }
 // OpenStreetMap background washed out almost to white (basemap class, app.css): forests, parks and relief are no longer
 // green or dark, green stays reserved for the hexagons of the range map.

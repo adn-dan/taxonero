@@ -517,6 +517,11 @@ td small { color: var(--muted); }
    otherwise they go above the viewer and the Wikipedia panel. */
 /* Map background almost white at every zoom: neither green (forests, parks) nor dark relief, which would be confused with the hexagons. */
 .leaflet-layer.basemap { filter: grayscale(1) contrast(.35) brightness(1.5); }
+/* Dark theme: the same background turned dark; the range scale goes the other way (rangeColor, maps.js). */
+@media (prefers-color-scheme: dark) {
+  .leaflet-layer.basemap { filter: grayscale(1) invert(1) contrast(.6) brightness(.6); }
+  .leaflet-container { background: #1b1b1b; }
+}
 .rmap, #statsmap, #minimap { position: relative; isolation: isolate; z-index: 0; }
 
 @media (max-width: 850px) {

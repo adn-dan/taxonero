@@ -1309,6 +1309,8 @@ def test_removing_an_immich_account_advises_to_change_its_key(page):
     page.click("[data-xremove=s2]")
     asked = page.evaluate("asked")
     assert page.evaluate("t('xsrc.key_btn')") in asked[0] and len(asked[0]) > len(asked[1]) and not page.errors, page.errors
+
+
 # -- readability and accessibility -------------------------------------------------
 
 def _go(page, hash_):
@@ -1405,3 +1407,18 @@ def test_location_map_opens_on_the_world_or_the_last_place(page):
     assert abs(c["lat"] + 33.9) < 1 and abs(c["lng"] - 18.4) < 1 and page.evaluate("LOC.map.getZoom()") >= 6
 
 
+def test_dark_theme_maps(page):
+    """Dark background, and a scale going the other way: the most observed cells stand out from it."""
+    page.emulate_media(color_scheme="dark")
+    _go(page, "#species/5219243")
+    page.wait_for_selector("#spmap .basemap", state="attached")
+    assert "invert" in page.eval_on_selector("#spmap .basemap", "e => getComputedStyle(e).filter")
+    lum = """() => RANGE_COLORS.map((_, i) => { const c = rangeColor(i); const n = parseInt(c.slice(1), 16);
+        return .2126 * (n >> 16) + .7152 * ((n >> 8) & 255) + .0722 * (n & 255); })"""
+    dark = page.evaluate(lum)
+    assert dark == sorted(dark) and dark[-1] > 180
+    page.emulate_media(color_scheme="light")
+    page.wait_for_function("!darkTheme.matches")
+    light = page.evaluate(lum)
+    assert light == sorted(light, reverse=True)
+    assert "invert" not in page.eval_on_selector("#spmap .basemap", "e => getComputedStyle(e).filter")
