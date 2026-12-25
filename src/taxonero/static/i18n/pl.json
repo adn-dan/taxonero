@@ -805,6 +805,7 @@
  "xsrc.write": "wyniki zapisywane",
  "xsrc.remove": "Usuń",
  "xsrc.remove_confirm": "Usunąć to źródło? Jego zdjęcia i ich weryfikacje zostaną ukryte (wrócą, jeśli dodasz je ponownie). To, co już w nim zapisano, pozostaje.",
+ "xsrc.remove_key_hint": "Jeśli zmienił się tylko klucz API, nie usuwaj źródła: użyj „{btn}”. Dodane ponownie z innym kluczem byłoby nowym źródłem, bez twoich weryfikacji.",
  "gone.text": "{label}: {n} z {of} zdjęć zniknęło naraz. Żadne nie zostało ukryte: być może folder nie jest zamontowany. Ponowne sprawdzenie co godzinę.",
  "gone.accept": "Zostały usunięte: ukryj je",
  "gone.accepted": "Zostaną ukryte w następnym cyklu",

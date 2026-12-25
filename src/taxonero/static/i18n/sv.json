@@ -723,6 +723,7 @@
  "xsrc.write": "resultat skrivs",
  "xsrc.remove": "Ta bort",
  "xsrc.remove_confirm": "Ta bort den här källan? Dess foton och deras granskningar döljs (de kommer tillbaka om du lägger till den igen). Det som redan skrivits dit stannar kvar.",
+ "xsrc.remove_key_hint": "Om bara API-nyckeln har ändrats, ta inte bort källan: använd ”{btn}”. Tillagd igen med en annan nyckel blir den en ny källa, utan dina granskningar.",
  "gone.text": "{label}: {n} av {of} foton försvann på en gång. Inget har dolts: en mapp kanske inte är monterad. Kontrolleras igen varje timme.",
  "gone.accept": "De har raderats: dölj dem",
  "gone.accepted": "Döljs vid nästa cykel",

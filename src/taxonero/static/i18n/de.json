@@ -723,6 +723,7 @@
  "xsrc.write": "Ergebnisse geschrieben",
  "xsrc.remove": "Entfernen",
  "xsrc.remove_confirm": "Diese Quelle entfernen? Ihre Fotos und deren Prüfungen werden ausgeblendet (sie kehren zurück, wenn du sie wieder hinzufügst). Bereits Geschriebenes bleibt dort.",
+ "xsrc.remove_key_hint": "Hat sich nur der API-Schlüssel geändert, entferne sie nicht: nutze „{btn}“. Mit einem anderen Schlüssel neu hinzugefügt, wäre sie eine neue Quelle ohne deine Prüfungen.",
  "gone.text": "{label}: {n} von {of} Fotos sind auf einmal verschwunden. Keines wurde ausgeblendet: vielleicht ist ein Ordner nicht eingehängt. Wird stündlich erneut geprüft.",
  "gone.accept": "Sie wurden gelöscht: ausblenden",
  "gone.accepted": "Werden beim nächsten Durchlauf ausgeblendet",

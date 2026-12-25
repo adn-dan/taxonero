@@ -723,6 +723,7 @@
  "xsrc.write": "résultats écrits",
  "xsrc.remove": "Retirer",
  "xsrc.remove_confirm": "Retirer cette source ? Ses photos et leurs validations sont masquées (elles reviennent si tu la rajoutes). Ce qui y a déjà été écrit reste en place.",
+ "xsrc.remove_key_hint": "Si seule la clé API a changé, ne la retire pas : utilise « {btn} ». Rajoutée avec une autre clé, ce serait une nouvelle source, sans tes validations.",
  "gone.text": "{label} : {n} photos sur {of} ont disparu d'un coup. Aucune n'a été masquée : un dossier n'est peut-être pas monté. Nouvelle vérification toutes les heures.",
  "gone.accept": "Elles ont été supprimées : les masquer",
  "gone.accepted": "Masquées au prochain cycle",

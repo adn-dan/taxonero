@@ -723,6 +723,7 @@
  "xsrc.write": "resultaten geschreven",
  "xsrc.remove": "Verwijderen",
  "xsrc.remove_confirm": "Deze bron verwijderen? Haar foto's en hun beoordelingen worden verborgen (ze komen terug als je haar opnieuw toevoegt). Wat er al in geschreven is, blijft daar.",
+ "xsrc.remove_key_hint": "Is alleen de API-sleutel gewijzigd, verwijder haar dan niet: gebruik “{btn}”. Opnieuw toegevoegd met een andere sleutel zou het een nieuwe bron zijn, zonder je beoordelingen.",
  "gone.text": "{label}: {n} van de {of} foto's zijn in één keer verdwenen. Er is niets verborgen: misschien is een map niet gekoppeld. Wordt elk uur opnieuw gecontroleerd.",
  "gone.accept": "Ze zijn verwijderd: verbergen",
  "gone.accepted": "Worden bij de volgende cyclus verborgen",

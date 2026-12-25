@@ -288,7 +288,8 @@ function bindExtra() {
     catch (e) { toast(t('set.refused', { msg: esc(e.message) })); $('#xsrc-add').disabled = false; }
   };
   $$('#xsrccard [data-xremove]').forEach(b => b.onclick = async () => {
-    if (!confirm(t('xsrc.remove_confirm'))) return;
+    const immich = SRC.extra.find(x => x.id === b.dataset.xremove)?.type === 'immich';
+    if (!confirm(t('xsrc.remove_confirm') + (immich ? `\n\n${t('xsrc.remove_key_hint', { btn: t('xsrc.key_btn') })}` : ''))) return;
     try { await done(await api(`/api/sources/extra/${encodeURIComponent(b.dataset.xremove)}`, { method: 'DELETE' })); toast(t('xsrc.removed')); }
     catch (e) { toast(t('set.refused', { msg: esc(e.message) })); }
   });

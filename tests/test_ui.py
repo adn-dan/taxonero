@@ -1298,3 +1298,14 @@ def test_photos_gone_at_once_shown_in_the_settings(page):
     page.click(".gonecard [data-gone]")
     page.wait_for_function("$('.gonecard button').disabled")
     assert sent == [{"id": "s1"}] and not page.errors, page.errors
+
+
+def test_removing_an_immich_account_advises_to_change_its_key(page):
+    _settings(page)
+    page.evaluate("""() => { window.asked = []; window.confirm = m => { asked.push(m); return false; };
+        const x = { label: 'B', photos: 1, errors: [], warnings: [], writable: true };
+        SRC.extra = [{ ...x, id: 's1', type: 'immich', url: 'http://b' }, { ...x, id: 's2', type: 'local', path: '/p' }]; renderSettings(); }""")
+    page.click("[data-xremove=s1]")
+    page.click("[data-xremove=s2]")
+    asked = page.evaluate("asked")
+    assert page.evaluate("t('xsrc.key_btn')") in asked[0] and len(asked[0]) > len(asked[1]) and not page.errors, page.errors

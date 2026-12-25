@@ -764,6 +764,7 @@
  "xsrc.write": "resultados escritos",
  "xsrc.remove": "Remover",
  "xsrc.remove_confirm": "Remover esta fonte? As suas fotos e revisões ficam ocultas (voltam se a adicionares de novo). O que já foi escrito nela fica lá.",
+ "xsrc.remove_key_hint": "Se só a chave API mudou, não a removas: usa «{btn}». Adicionada de novo com outra chave, seria uma fonte nova, sem as tuas revisões.",
  "gone.text": "{label}: {n} fotos de {of} desapareceram de uma vez. Nenhuma foi ocultada: talvez uma pasta não esteja montada. Nova verificação a cada hora.",
  "gone.accept": "Foram eliminadas: ocultar",
  "gone.accepted": "Serão ocultadas no próximo ciclo",

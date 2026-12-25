@@ -764,6 +764,7 @@
  "xsrc.write": "resultats escrits",
  "xsrc.remove": "Treu",
  "xsrc.remove_confirm": "Treure aquesta font? Les seves fotos i les seves revisions s'amaguen (tornen si l'afegeixes de nou). El que ja s'hi ha escrit s'hi queda.",
+ "xsrc.remove_key_hint": "Si només ha canviat la clau API, no la treguis: fes servir «{btn}». Afegida de nou amb una altra clau, seria una font nova, sense les teves revisions.",
  "gone.text": "{label}: {n} fotos de {of} han desaparegut de cop. No se n'ha amagat cap: potser una carpeta no està muntada. Es torna a comprovar cada hora.",
  "gone.accept": "S'han suprimit: amaga-les",
  "gone.accepted": "S'amagaran al pròxim cicle",
