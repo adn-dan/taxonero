@@ -22,6 +22,7 @@ import importlib
 import sys
 from pathlib import Path
 
+from .. import logbuffer
 from ..config import Settings
 
 # Known connectors: class, kind of path to give, editions where they make sense and systems where they run
@@ -105,5 +106,6 @@ def make_extra(spec: dict, s: Settings):
     """Client of an added source: {"id", "type", "path"} or {"id", "type": "immich", "url", "key"}."""
     cls = _load(SOURCES[spec["type"]]["cls"])
     if spec["type"] == "immich":
+        logbuffer.SECRETS.add(spec["key"])
         return cls(spec["url"], spec["key"], dry_run=s.dry_run)
     return cls(Path(spec["path"]), s.data_dir, dry_run=s.dry_run, sid=spec["id"])

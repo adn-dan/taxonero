@@ -22,6 +22,7 @@ MAX_CHARS = 8000   # one line, error trace included
 MASK = "***"
 MIN_SECRET = 4     # shorter, masking would damage the text without protecting anything
 FILENAME = "journal-erreurs.jsonl"
+SECRETS: set[str] = set()   # keys of the added sources (make_extra), replaced ones included
 
 
 class LogBuffer(logging.Handler):
@@ -60,7 +61,7 @@ class LogBuffer(logging.Handler):
 
     def _mask(self, text: str) -> str:
         s = self.settings
-        for secret in (s.immich_api_key, s.dashboard_password) if s else ():
+        for secret in ((s.immich_api_key, s.dashboard_password) if s else ()) + tuple(SECRETS):
             if len(secret) >= MIN_SECRET:
                 text = text.replace(secret, MASK)
         return text

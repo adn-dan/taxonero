@@ -4541,3 +4541,22 @@ def test_gbif_request_does_not_hold_back_identification(tmp_path, monkeypatch, f
             go.set()
             a.join()
             b.join()
+
+
+def test_log_masks_the_keys_of_added_sources(tmp_path):
+    import logging
+    from taxonero import logbuffer, store
+    from taxonero.worker import Worker
+    s, w = _local_worker(tmp_path)
+    spec = {"id": "s1", "type": "immich", "url": "http://127.0.0.1:9", "key": "second-account-key", "label": "B"}
+    store.set_state(w.db, "sources", json.dumps([spec]))
+    w.db.commit()
+    w = Worker(s, analyzer=object())
+    buf = logbuffer.LogBuffer()
+    buf.bind(s)
+    with pytest.raises(Exception):
+        w.set_source_key("s1", "key-just-typed")           # refused, but it may be in the error
+    for key in ("second-account-key", "key-just-typed"):
+        buf.emit(logging.LogRecord("x", logging.ERROR, "", 1, f"refused with {key}", (), None))
+    text = (tmp_path / logbuffer.FILENAME).read_text() + json.dumps(buf.read())
+    assert "second-account-key" not in text and "key-just-typed" not in text and "refused with ***" in text
