@@ -24,7 +24,7 @@ function pickLocation({ current = null, canClear = false } = {}) {
   LOC.map?.remove();
   LOC.map = L.map('lpmap', { worldCopyJump: true }).addLayer(baseLayer());
   const start = current || last;
-  if (start) LOC.map.setView([start.lat, start.lon], current ? 11 : 8); else LOC.map.setView([46.5, 2.5], 5);
+  if (start) LOC.map.setView([start.lat, start.lon], current ? 11 : 8); else LOC.map.setView([20, 0], 2);
   LOC.marker = null;
   const place = ll => {
     const p = { lat: +ll.lat.toFixed(5), lon: +L.latLng(ll).wrap().lng.toFixed(5) };

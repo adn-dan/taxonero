@@ -1394,3 +1394,14 @@ def test_viewer_counts_the_photos_of_the_filter(page):
     assert page.text_content("#v-title").startswith("1 / 1 ·")
 
 
+def test_location_map_opens_on_the_world_or_the_last_place(page):
+    page.evaluate("localStorage.removeItem('last-location'); pickLocation(); null")
+    page.wait_for_selector("#lpmap.leaflet-container")
+    assert page.evaluate("LOC.map.getZoom()") <= 2
+    page.click("#locpick [data-a=cancel] >> nth=0")
+    page.evaluate("saveLastLoc({ lat: -33.9, lon: 18.4 }); pickLocation(); null")
+    page.wait_for_selector("#lpmap.leaflet-container")
+    c = page.evaluate("LOC.map.getCenter()")
+    assert abs(c["lat"] + 33.9) < 1 and abs(c["lng"] - 18.4) < 1 and page.evaluate("LOC.map.getZoom()") >= 6
+
+

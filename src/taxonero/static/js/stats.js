@@ -165,6 +165,6 @@ function renderStats() {
     L.circleMarker([o.lat, o.lon], { radius: 6, stroke: false,
       fillColor: css.getPropertyValue(g.cv).trim(), fillOpacity: 1 })
       .bindPopup(`<a href="#species/${o.taxon_key}?photo=${encodeURIComponent(o.asset_id)}"><img src="/api/thumb/${o.asset_id}?size=thumbnail" style="width:170px;border-radius:8px"></a><br><a href="#species/${o.taxon_key}">${taxName(t)}</a><br><small>${esc([o.city, o.country].filter(Boolean).join(', '))}</small>`).addTo(statsMap); });
-  if (pts.length) statsMap.fitBounds(pts.map(o => [o.lat, o.lon]), { padding: [30, 30], maxZoom: 8 }); else statsMap.setView([46.6, 2.4], 4);
+  if (pts.length) statsMap.fitBounds(pts.map(o => [o.lat, o.lon]), { padding: [30, 30], maxZoom: 8 }); else statsMap.setView([20, 0], 2);
   setTimeout(() => statsMap.invalidateSize(), 60);
 }
