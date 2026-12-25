@@ -511,9 +511,10 @@ def test_viewer_boxes_draw_and_edit(page):
     assert abs(box["x"] - x0) < .01 and abs(box["y"] - y0) < .01 and abs(box["w"] - .2) < .01 and abs(box["h"] - .2) < .01, box
     # ×2 zoom on the bottom-right corner of the selected box (it stays in place), then that corner dragged by 40 px
     d = page.evaluate("curDet()")
-    page.evaluate(f"(() => {{ const b = $('#photo').getBoundingClientRect(); zoomAt(b.left + {d['x'] + d['w']} * b.width, b.top + {d['y'] + d['h']} * b.height, 2) }})()")
-    # the original has replaced the preview (boxes redrawn) and the corner handle is where it will be grabbed
-    page.wait_for_function("pz.getScale() > 1.9 && $('#photo').dataset.full === cur().asset_id && $('#photo').complete")
+    with page.expect_response("**/api/full/**") as full:
+        page.evaluate(f"(() => {{ const b = $('#photo').getBoundingClientRect(); zoomAt(b.left + {d['x'] + d['w']} * b.width, b.top + {d['y'] + d['h']} * b.height, 2) }})()")
+    # the original, if there is one, has replaced the preview (boxes redrawn) and the corner handle is where it will be grabbed
+    page.wait_for_function("full => pz.getScale() > 1.9 && (!full || $('#photo').dataset.full === cur().asset_id) && $('#photo').complete", arg=full.value.ok)
     corner = page.wait_for_function("""([x, y]) => { const b = $('#photo').getBoundingClientRect(), c = [b.left + x * b.width, b.top + y * b.height, b.width];
         return document.elementFromPoint(c[0] - 1, c[1] - 1)?.closest('.a9s-corner-handle-bottomright') && c; }""", arg=[d["x"] + d["w"], d["y"] + d["h"]]).json_value()
     page.mouse.move(corner[0] - 1, corner[1] - 1)
