@@ -77,22 +77,22 @@ anno.on('selectionChanged', sel => {
 });
 
 // New box drawn: identified by the server, then selected.
-anno.on('createAnnotation', async created => {
+anno.on('createAnnotation', createBox);
+async function createBox(created) {
   const box = fromGeometry(created.target.selector.geometry);
   stopDraw();
   if (box.w < 0.02 || box.h < 0.02) { anno.removeAnnotation(created.id); return; }
   if (!V.info) toggleInfo();
   $('#vi-body').innerHTML = `<div class="empty">${t('det.identifying')}</div>`;
-  const before = new Set(cur().detections.map(x => x.id));
+  const at = here(), before = new Set(cur().detections.map(x => x.id));
   try {
-    const a = await api(`/api/assets/${cur().asset_id}/boxes`, { method: 'POST', body: JSON.stringify(box) });
-    V.list[V.i] = { ...cur(), ...a }; V.touched.add(V.i);
+    const a = putAsset(at, await api(`/api/assets/${at.id}/boxes`, { method: 'POST', body: JSON.stringify(box) }));
     const made = a.detections.find(x => !before.has(x.id));
-    if (made) pushUndo({ asset: cur().asset_id, det: made.id, created: true });   // U deletes the created box
-    V.sel = Math.max(0, a.detections.findIndex(x => x === made));
+    if (made) pushUndo({ asset: at.id, det: made.id, created: true });   // U deletes the created box
+    if (isShown(at)) V.sel = Math.max(0, a.detections.findIndex(x => x === made));
   } catch (e) { fail(e); }
-  drawViewer();
-});
+  if (isShown(at)) drawViewer();
+}
 
 /* Box moved or resized: at the end of the gesture, new identification of the crop. */
 let editing = null, press = null;
@@ -135,13 +135,14 @@ async function commitEdit({ id, before }) {
   if (!a || !d) return;
   const b = fromGeometry(a.target.selector.geometry);
   if (Math.abs(b.x - before.x) + Math.abs(b.y - before.y) + Math.abs(b.w - before.w) + Math.abs(b.h - before.h) < 0.01) return;   // simple click
-  pushUndo({ asset: cur().asset_id, det: d.id, prev: snapshot(d) });
+  const at = here();
+  pushUndo({ asset: at.id, det: d.id, prev: snapshot(d) });
   $('#vi-body').innerHTML = `<div class="empty">${t('det.reidentify')}</div>`;
   try {
-    const r = await api(`/api/detections/${d.id}/box`, { method: 'PUT', body: JSON.stringify(b) });
-    V.list[V.i] = { ...cur(), ...r }; V.touched.add(V.i);
+    putAsset(at, await api(`/api/detections/${d.id}/box`, { method: 'PUT', body: JSON.stringify(b) }));
   } catch (err) { fail(err); }
-  V.sel = Math.max(0, cur().detections.findIndex(x => x.id === id)); drawViewer(); loadStatus();
+  loadStatus();
+  if (isShown(at)) { V.sel = Math.max(0, cur().detections.findIndex(x => x.id === id)); drawViewer(); }
 }
 
 /* -- zoom ------------------------------------------------------------------ */

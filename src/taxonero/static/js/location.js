@@ -65,8 +65,8 @@ function locLine(a) {
     <button class="linkbtn" id="b-loc">${a.geo_user ? t('loc.change') : t('loc.set')}</button></div>`;
 }
 async function editLocation() {
-  const a = cur(); if (!a) return;
+  const a = cur(), at = here(); if (!a) return;
   const p = await pickLocation({ current: a.geo_user ? { lat: a.lat, lon: a.lon } : null, canClear: !!a.geo_user });
   if (!p) return false;
-  try { await sendLocation({ asset_ids: [a.asset_id] }, p); await refreshAsset(); drawViewer(); return true; } catch (e) { fail(e); return false; }
+  try { await sendLocation({ asset_ids: [a.asset_id] }, p); await refreshAsset(at); if (isShown(at)) drawViewer(); return true; } catch (e) { fail(e); return false; }
 }

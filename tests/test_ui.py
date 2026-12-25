@@ -1173,3 +1173,55 @@ def test_held_enter_on_a_button_and_held_undo(page):
     page.keyboard.up("ArrowRight")
     assert page.evaluate("V.i") == 3
     assert not page.errors, page.errors
+
+
+def test_second_review_waits_for_the_first(page):
+    """Two confirmations or a deletion while the first request is on its way: only one is sent."""
+    _open_pending(page)
+    page.evaluate("window.hold = '/confirm'; act('confirm'); act('confirm'); act('reject'); deleteDet()")
+    page.wait_for_function("!!window.held")
+    assert page.evaluate("sent.filter(x => x.includes('/api/detections/')).length") == 1
+    page.evaluate("held()")
+    page.wait_for_function("cur().detections[0].status === 'confirmed' || V.i === 1")
+    assert page.evaluate("sent.filter(x => x.includes('/api/detections/')).length") == 1
+    assert not page.errors, page.errors
+
+
+# (what is started on photo A, request held back)
+LATE = {
+    "refresh": ("act('confirm')", "/api/assets/"),
+    "confirm": ("act('confirm')", "/confirm"),
+    "delete": ("deleteDet()", "/api/detections/"),
+    "rescan": ("rescan()", "/api/assets/"),
+    "trait": ("setTrait(curDet(), 'sex', 'male')", "/trait/"),
+    "box": ("commitEdit({ id: curDet().id, before: { x: 0, y: 0, w: .01, h: .01 } })", "/box"),
+    "create": ("createBox({ target: { selector: { geometry: "
+               "{ x: 10, y: 10, w: natural()[0] * .2, h: natural()[1] * .2 } } } })", "/boxes"),
+}
+
+
+@pytest.mark.parametrize("what", LATE)
+def test_late_answer_of_a_photo_does_not_replace_the_next_one(page, what):
+    """Photo A acted upon, B shown before the answer: B stays B, A is updated in the list, and undo targets A."""
+    action, held = LATE[what]
+    _open_pending(page)
+    if what == "refresh":   # the review itself has gone through, the photo is being read again
+        page.evaluate("P.filter = 'all'")
+    a, b = page.evaluate("[V.list[0].asset_id, V.list[1].asset_id]")
+    page.evaluate(f"window.hold = {held!r}; window.running = Promise.resolve((() => {{ return {action} }})()); null")
+    page.wait_for_function("!!window.held")
+    page.evaluate("go(1)")
+    page.wait_for_function("V.i === 1")
+    last = page.evaluate("cur().detections.length - 1")
+    page.evaluate(f"V.sel = {last}; drawBoxes(); drawInfo()")
+    page.evaluate("held(); running.then(() => new Promise(r => setTimeout(r, 700)))")
+    ids = page.evaluate("V.list.map(x => x.asset_id)")
+    assert ids[0] == a and ids[1] == b and len(set(ids)) == len(ids)
+    assert page.evaluate("[V.i, V.sel]") == [1, last]      # not moved on to another photo or subject
+    dets = page.evaluate("fetch(`/api/assets/${V.list[1].asset_id}`).then(r => r.json()).then(x => x.detections.map(d => d.id))")
+    assert page.evaluate("cur().detections.map(d => d.id)") == dets
+    fresh = page.evaluate("fetch(`/api/assets/${V.list[0].asset_id}`).then(r => r.json()).then(x => x.detections.map(d => [d.id, d.status, d.sex]))")
+    assert page.evaluate("V.list[0].detections.map(d => [d.id, d.status, d.sex])") == fresh
+    if what not in ("rescan", "trait"):
+        assert page.evaluate("UNDO.at(-1).asset") == a
+    assert not page.errors, page.errors

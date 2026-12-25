@@ -2,6 +2,17 @@
 const V = { open: false, list: [], i: 0, sel: 0, info: true, touched: new Set() };
 const cur = () => V.list[V.i];
 const curDet = () => cur()?.detections[V.sel];
+/* Photo a request is about, noted before waiting for the answer: by then, another one may be displayed. */
+const here = () => ({ list: V.list, id: cur()?.asset_id });
+const isShown = at => V.open && V.list === at.list && cur()?.asset_id === at.id;
+/* Answer of the server put in the entry of its photo, wherever the viewer is now. Returns the entry. */
+function putAsset(at, a) {
+  const i = at.list.findIndex(x => x.asset_id === at.id); if (i < 0) return a;
+  at.list[i] = { ...at.list[i], ...a };
+  if (V.open && V.list === at.list) V.touched.add(i);
+  else if (at.list === P.assets && STATE.view === 'photos') refreshTiles([i]);   // viewer closed in the meantime
+  return at.list[i];
+}
 const firstPending = a => Math.max(0, a?.detections.findIndex(d => d.status === 'pending') ?? 0);
 
 function openViewer(list, i) {
@@ -136,10 +147,10 @@ function traitLine(d, trait) {
       : said ? `<span class="sub said" title="${esc(t('sex.auto_hint'))}">${tr(d[trait] ? 'sex.auto_said' : 'sex.auto_unsure', { value: `${SEX_SIGN[said] ? `${SEX_SIGN[said]} ` : ''}${t(`${trait}.${said}`)}` })}${pct}</span>` : ''}</div>`;
 }
 async function setTrait(d, trait, v) {
-  const value = d[trait] === v && d[`${trait}_by`] === 'user' ? null : v;
+  const at = here(), value = d[trait] === v && d[`${trait}_by`] === 'user' ? null : v;
   try { await api(`/api/detections/${d.id}/trait/${trait}`, { method: 'POST', body: JSON.stringify({ value }) }); }
   catch (e) { fail(e); return; }
-  await refreshAsset();
+  await refreshAsset(at);
 }
 function statusBadge(d) {
   if (d.status === 'pending' && d.audit) return `<span class="badge2 pending" title="${esc(t('det.audit_hint'))}">${t('det.audit')}</span>`;
@@ -268,19 +279,23 @@ function toggleInfo() {
 
 /* A species for the displayed subject; a photo without a subject gets the species on the whole image (as in bulk). */
 async function chooseTaxon() {
-  const tx = await pickTaxon(t('bulk.taxon')); if (!tx) return;
+  const at = here(), tx = await pickTaxon(t('bulk.taxon')); if (!tx || !isShown(at)) return;
   if (curDet()) { act('confirm', { gbif_key: tx.gbif_key }); return; }
-  const id = cur().asset_id;
+  const id = at.id;
   try {
     const r = await api('/api/photos/bulk', { method: 'POST', body: JSON.stringify({ asset_ids: [id], action: 'taxon', gbif_key: tx.gbif_key }) });
     pushUndo({ asset: id, bulk: { changed: r.changed, created: r.created } });
-    await refreshAsset();
+    await refreshAsset(at);
   } catch (e) { fail(e); }
 }
-async function refreshAsset() {
-  const a = await api(`/api/assets/${cur().asset_id}`);
-  V.list[V.i] = { ...cur(), ...a }; V.touched.add(V.i);
-  drawBoxes(); drawInfo(); loadStatus();
+/* sel: subject to display next, if the photo is still displayed. */
+async function refreshAsset(at = here(), sel = null) {
+  const a = putAsset(at, await api(`/api/assets/${at.id}`));
+  loadStatus();
+  if (!isShown(at)) return a;
+  if (sel != null) V.sel = sel;
+  drawBoxes(); drawInfo();
+  return a;
 }
 const snapshot = d => ({ status: d.status, confirmed_by: d.confirmed_by, taxon_key: d.taxon_key, taxon_rank: d.taxon_rank,
   reviewed_at: d.reviewed_at, x: d.x, y: d.y, w: d.w, h: d.h, score: d.score, margin: d.margin, plausibility: d.plausibility,
@@ -297,33 +312,43 @@ function queueEnd() {
   $('#q-back').onclick = leaveViewer;
   $('#q-first') && ($('#q-first').onclick = () => { V.i = left; V.sel = firstPending(cur()); photoInHash(false); drawViewer(); });
 }
-function nextInQueue(from) {
-  if (!autoNext() || !V.open || V.i !== from) return;
+function nextInQueue(at) {
+  if (!autoNext() || !isShown(at)) return;
   if (V.i < V.list.length - 1 || P.more) go(1); else queueEnd();
 }
+/* A review at a time: the next one waits for the answer, otherwise it would apply to a photo not up to date. */
+let reviewing = false;
+async function review(job) {
+  if (reviewing) return null;
+  reviewing = true;
+  try { return await job(); } catch (e) { fail(e); return null; } finally { reviewing = false; }
+}
 async function act(kind, body) {
-  const d = curDet(); if (!d) return;
-  const entry = { asset: cur().asset_id, det: d.id, prev: snapshot(d) }, from = V.i;
-  try { await api(`/api/detections/${d.id}/${kind}`, { method: 'POST', body: body ? JSON.stringify(body) : undefined }); }
-  catch (e) { fail(e); return; }
-  pushUndo(entry);
-  await refreshAsset();
-  if (kind === 'reset') return;
+  const d = curDet(), at = here(); if (!d) return;
+  const entry = { asset: at.id, det: d.id, prev: snapshot(d) };
+  const a = await review(async () => {
+    await api(`/api/detections/${d.id}/${kind}`, { method: 'POST', body: body ? JSON.stringify(body) : undefined });
+    pushUndo(entry);
+    return refreshAsset(at);
+  });
+  if (!a || kind === 'reset' || !isShown(at)) return;
   // stays on the photo and selects the next subject to review if there is one
   const next = cur().detections.findIndex(x => x.status === 'pending');
   if (next >= 0) { V.sel = next; drawBoxes(); drawInfo(); return; }
   const done = cur().detections.find(x => x.id === d.id);
   // Series to confirm at once: stay to offer the button; otherwise next photo.
   const inSeries = kind === 'confirm' && done?.taxon_key ? await loadSeries(done) : 0;
-  if (!inSeries) setTimeout(() => nextInQueue(from), 250);
+  if (!inSeries) setTimeout(() => nextInQueue(at), 250);
 }
 async function deleteDet() {
-  const d = curDet(); if (!d) return;
-  const entry = { asset: cur().asset_id, det: d.id, prev: snapshot(d) };
-  try { await api(`/api/detections/${d.id}`, { method: 'DELETE' }); } catch (e) { fail(e); return; }
-  pushUndo(entry);
-  V.sel = 0; await refreshAsset();
-  toast(t('toast.deleted', { key: '<kbd style="color:inherit">U</kbd>' }));
+  const d = curDet(), at = here(); if (!d) return;
+  const entry = { asset: at.id, det: d.id, prev: snapshot(d) };
+  const a = await review(async () => {
+    await api(`/api/detections/${d.id}`, { method: 'DELETE' });
+    pushUndo(entry);
+    return refreshAsset(at, 0);
+  });
+  if (a) toast(t('toast.deleted', { key: '<kbd style="color:inherit">U</kbd>' }));
 }
 // Keys 1 to 8: only the displayed candidates (the others are below 1 %).
 function pick(k) { const c = k < (V.shownC ?? 8) ? curDet()?.candidates[k] : null; if (c) act('confirm', { gbif_key: c.gbif_key, name: c.name }); }
@@ -340,20 +365,23 @@ async function loadSeries(d) {
   $('#series').innerHTML = `<div class="why">${t('series.info', { n: r.assets.length })}${n ? '' : ` ${t('series.none')}`}</div>`
     + (n ? `<button class="btn" id="b-series">${ic('check')} ${t('series.confirm', { n })}</button>` : '');
   $('#b-series') && ($('#b-series').onclick = async () => {
+    const at = here();
     try {
       const res = await api(`/api/assets/${a.asset_id}/series/confirm`, { method: 'POST', body: JSON.stringify({ gbif_key: d.taxon_key }) });
       SERIES.clear();
       pushUndo({ asset: a.asset_id, batch: res.changed });
       await refreshList(new Set(res.changed.map(x => x.asset_id)));
       toast(t('series.done', { n: res.changed.length, key: '<kbd style="color:inherit">U</kbd>' }));
-      drawInfo(); loadStatus();
-      const from = V.i; setTimeout(() => nextInQueue(from), 600);
+      if (V.open) drawInfo();
+      loadStatus();
+      setTimeout(() => nextInQueue(at), 600);
     } catch (e) { fail(e); }
   });
   return n;
 }
 async function refreshList(ids) {
-  await Promise.all(V.list.map(async (x, j) => { if (ids.has(x.asset_id)) { V.list[j] = { ...x, ...(await api(`/api/assets/${x.asset_id}`)) }; V.touched.add(j); } }));
+  const list = V.list;
+  await Promise.all(list.filter(x => ids.has(x.asset_id)).map(async x => { putAsset({ list, id: x.asset_id }, await api(`/api/assets/${x.asset_id}`)); }));
 }
 /* Undo: a single history for the whole session, one at a time as in bulk, viewer open or not. */
 const UNDO = [];
@@ -374,9 +402,12 @@ async function undo() {
   if (!V.open) { reloadPage(); return; }
   const ids = new Set([u.asset, ...(u.batch || u.bulk?.changed || []).map(x => x.asset_id), ...(u.location || []).map(x => x.asset_id)]);
   await refreshList(ids);
+  if (!V.open) return;   // closed in the meantime: tiles up to date (putAsset)
   const i = V.list.findIndex(x => x.asset_id === u.asset);
-  if (i >= 0) { V.i = i; photoInHash(false); }
-  if (u.det) V.sel = Math.max(0, cur().detections.findIndex(x => x.id === u.det)); else V.sel = 0;
+  if (i >= 0) {   // shows what was undone; a photo outside this list leaves the display as it is
+    V.i = i; photoInHash(false);
+    V.sel = u.det ? Math.max(0, cur().detections.findIndex(x => x.id === u.det)) : 0;
+  }
   drawViewer();
 }
 $('#v-close').onclick = leaveViewer;
@@ -388,7 +419,7 @@ $('#v-next').onclick = () => go(1);
 $('#v-info').onclick = toggleInfo;
 $('#v-draw').onclick = () => enableDraw();
 async function rescan() {
-  const a = cur(), btn = $('#v-rescan');
+  const a = cur(), at = here(), btn = $('#v-rescan');
   if (!a || btn.disabled) return;
   btn.disabled = true; toast(t('rescan.running'));
   try {
@@ -396,8 +427,7 @@ async function rescan() {
     // The proposals awaiting review have been replaced: undoing them no longer makes sense.
     for (let k = UNDO.length - 1; k >= 0; k--) if (UNDO[k].asset === a.asset_id) UNDO.splice(k, 1);
     drawUndo();
-    V.sel = 0; await refreshAsset();
-    const n = cur().detections.length;
+    const n = (await refreshAsset(at, 0)).detections.length;
     toast(n ? t('rescan.done', { n }) : t('rescan.done_none'));
   } catch (e) { toast(t('rescan.failed', { msg: esc(e.message) })); }
   finally { btn.disabled = false; }
