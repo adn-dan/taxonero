@@ -1309,3 +1309,29 @@ def test_removing_an_immich_account_advises_to_change_its_key(page):
     page.click("[data-xremove=s2]")
     asked = page.evaluate("asked")
     assert page.evaluate("t('xsrc.key_btn')") in asked[0] and len(asked[0]) > len(asked[1]) and not page.errors, page.errors
+# -- readability and accessibility -------------------------------------------------
+
+def _go(page, hash_):
+    page.goto(page.url.split("#")[0] + hash_)
+
+
+COARSE = """() => { let n = 0; for (const s of document.styleSheets) for (const r of [...s.cssRules])
+    if (r.conditionText?.includes('pointer: coarse') && !matchMedia(r.conditionText).matches) {
+      const el = document.createElement('style'); el.textContent = [...r.cssRules].map(x => x.cssText).join(' '); document.head.append(el); n++; }
+    return n; }"""
+
+
+def test_species_figures_and_ranks_on_a_touch_screen(page):
+    _go(page, "#species/5219243")
+    page.wait_for_selector(".spkpis b")
+    page.evaluate(COARSE)
+    got = page.evaluate("""() => ({
+        kpis: $$('.spkpis > div').map(d => [d.querySelector('b').getBoundingClientRect().bottom, d.querySelector('span').getBoundingClientRect().top]),
+        crumbs: $$('.crumbs .sep').map(s => { const m = r => (r.top + r.bottom) / 2, a = s.previousElementSibling.getBoundingClientRect(), b = s.getBoundingClientRect();
+          return b.left >= a.right - 1 && b.top < a.bottom ? Math.abs(m(a) - m(b)) : 0; }),
+        heights: $$('.crumbs a, .spkpis a').map(a => a.getBoundingClientRect().height) })""")
+    assert all(bottom <= top + 1 for bottom, top in got["kpis"]), got["kpis"]   # figure above its label
+    assert max(got["crumbs"]) < 3, got["crumbs"]
+    assert min(got["heights"]) >= 40, got["heights"]
+
+

@@ -634,7 +634,9 @@ a.gchip { text-decoration: none; } a.gchip:hover { background: var(--surface-3);
 .sugall { justify-content: center; border-top: 1px solid var(--line); border-radius: 0 0 10px 10px; margin-top: 4px; } .sugall b { color: var(--primary); }
 /* Finger: links big enough to be hit. */
 @media (pointer: coarse) {
-  .crumbs a, .badges a, .spkpis a, .metaline a, .sug { display: inline-flex; align-items: center; min-height: 40px; }
+  .crumbs a, .badges a, .spkpis span a, .metaline a, .sug { display: inline-flex; align-items: center; min-height: 40px; }
+  .crumbs { align-items: center; }
+  .spkpis a.kpilink { display: flex; width: fit-content; min-width: 40px; align-items: flex-end; min-height: 40px; }   /* figure above its label */
   .cand small a { display: inline-block; padding: 8px 0; }
 }
 
