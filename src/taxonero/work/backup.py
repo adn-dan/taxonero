@@ -27,6 +27,7 @@ class BackupPart:
         folder.mkdir(mode=0o700, parents=True, exist_ok=True)
         self._private_backups()
         dest, tmp = folder / f"taxonero-{today}.sqlite", folder / f".taxonero-{today}.tmp"
+        tmp.unlink(missing_ok=True)   # left by a crash today: too recent for _private_backups
         try:
             self._write_backup(tmp)
             tmp.replace(dest)
@@ -40,11 +41,15 @@ class BackupPart:
 
     def _private_backups(self) -> None:
         """Backups readable by their owner only, those of earlier versions included; temporary files of a backup cut
-        short deleted (they hold the API keys). A folder that belongs to someone else is left as it is."""
+        short deleted (they hold the API keys), unless recent: the service may be writing it while a command (taxonero
+        scan…) starts. A folder that belongs to someone else is left as it is."""
         folder = self.s.data_dir / "backups"
         if not folder.is_dir():
             return
-        for f, fix in [*((f, Path.unlink) for f in folder.glob(".taxonero-*.tmp*")), (folder, lambda p: p.chmod(0o700)),
+        def unlink_old(f: Path) -> None:
+            if time.time() - f.stat().st_mtime > 3600:
+                f.unlink()
+        for f, fix in [*((f, unlink_old) for f in folder.glob(".taxonero-*.tmp*")), (folder, lambda p: p.chmod(0o700)),
                        *((f, lambda p: p.chmod(0o600)) for f in folder.glob("taxonero-*.sqlite"))]:
             try:
                 fix(f)

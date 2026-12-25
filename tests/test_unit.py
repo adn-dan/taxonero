@@ -4154,11 +4154,15 @@ def test_backups_are_private_from_the_start(tmp_path, monkeypatch):
     for f in (old, left):
         f.write_bytes(b"")
         f.chmod(0o644)
+    os.utime(left, (1, 1))
+    recent = folder / ".taxonero-2020-01-03.tmp"           # perhaps being written by the service (this is a command)
+    recent.write_bytes(b"")
     mode = lambda p: oct(p.stat().st_mode & 0o777)
     before = os.umask(0o022)
     try:
         s, w = _local_worker(tmp_path, backup_keep=3)
-        assert mode(folder) == "0o700" and mode(old) == "0o600" and not left.exists()   # at start, before any backup
+        assert mode(folder) == "0o700" and mode(old) == "0o600" and not left.exists() and recent.exists()   # at start, before any backup
+        recent.unlink()
         seen, real = [], sqlite3.connect
 
         def connect(path, *a, **k):
