@@ -217,6 +217,14 @@ class FileSource:
                 continue
             yield key, p
 
+    def unplugged(self, asset_id: str) -> bool:
+        """Folder of the photo gone or empty: not mounted, perhaps, rather than a deleted photo."""
+        p = self._path(asset_id)
+        try:
+            return p is not None and next(p.parent.iterdir(), None) is None
+        except OSError:
+            return True
+
     def count_files(self) -> int:
         """Number of photos of the source (scan progress), without reading their metadata."""
         return sum(1 for _ in self._usable())

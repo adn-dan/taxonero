@@ -19,6 +19,14 @@ SCAN_BATCH = 200   # photos of a scan written together
 class ScanPart:
     def mark_missing(self, asset_id: str, db: sqlite3.Connection | None = None) -> None:
         db = db or self.db
+        try:
+            unplugged = getattr(self.client_for(asset_id), "unplugged", lambda aid: False)(asset_id)
+        except FileNotFoundError:   # removed source
+            unplugged = False
+        if unplugged:
+            self._refused[asset_id] = self._cycle
+            log.info("photo %s not found, nor anything else in its folder (not mounted?): left for the daily check", asset_id)
+            return
         log.info("photo %s missing from Immich (deleted or in the trash): hidden", asset_id)
         db.execute("UPDATE asset SET missing_at = ? WHERE asset_id = ?", (time.time(), asset_id))
         db.commit()

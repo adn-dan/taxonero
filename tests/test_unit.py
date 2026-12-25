@@ -4532,6 +4532,24 @@ def test_folder_unmounted_does_not_hide_its_photos(tmp_path, caplog):
         assert hidden() == 0
 
 
+def test_analysis_does_not_hide_the_photos_of_an_unmounted_folder(tmp_path):
+    """Photos still to analyse in a folder that is now empty: left for the daily check, which asks."""
+    s, w, ph = _folder_of(tmp_path, 40, 25)
+    hidden = lambda: w.db.execute("SELECT count(*) FROM asset WHERE missing_at IS NOT NULL").fetchone()[0]
+
+    class Analyzer:
+        open_mode = None
+
+        def __getattr__(self, name):
+            return lambda *a, **k: []
+    w._analyzer = Analyzer()
+    (ph / "nas").rename(tmp_path / "unmounted")
+    (ph / "nas").mkdir()
+    next(ph.glob("*.jpg")).unlink()                        # really deleted, next to others: hidden right away
+    w.analyze()
+    assert hidden() == 1
+
+
 def test_a_few_deleted_photos_are_still_hidden(tmp_path):
     s, w, ph = _folder_of(tmp_path, 40, 5)
     for f in (ph / "nas").iterdir():
