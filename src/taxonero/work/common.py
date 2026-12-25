@@ -20,3 +20,6 @@ class Interrupted(BaseException):
 
 # Full check of the Immich state (missing photos, tags removed by hand): once a day.
 DAILY = 86400
+ANALYZER_ID = "mdv6-apa-rtdetr-e+owlv2-base+bioclip-2"
+# Beyond this, a photo whose analysis fails is no longer retried (otherwise it blocks the queue).
+MAX_FAILURES = 3
