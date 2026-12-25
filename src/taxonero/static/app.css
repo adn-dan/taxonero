@@ -653,6 +653,7 @@ a.gchip { text-decoration: none; } a.gchip:hover { background: var(--surface-3);
   .crumbs { align-items: center; } .crumbs a { gap: 4px; }
   .spkpis span a { padding-block: 13px; }   /* inline: a taller touch area without moving the line */
   .spkpis a.kpilink { display: flex; width: fit-content; min-width: 40px; align-items: flex-end; min-height: 40px; }   /* figure above its label */
+  .spkpis > div > b { display: flex; align-items: flex-end; min-height: 40px; }   /* figure without a link: level with the others */
   .cand small a { display: inline-block; padding: 8px 0; }
 }
 

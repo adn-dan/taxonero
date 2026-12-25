@@ -1460,12 +1460,31 @@ COARSE = """() => { let n = 0; for (const s of document.styleSheets) for (const 
     return n; }"""
 
 
-def test_species_figures_and_ranks_on_a_touch_screen(page):
+FIGURES = """() => $$('.spkpis > div').map(d => { const text = document.createRange(); text.selectNode(d.querySelector('span').firstChild);
+    return { top: d.getBoundingClientRect().top, figure: d.querySelector('b').getBoundingClientRect().bottom, label: text.getBoundingClientRect().top }; })"""
+
+
+@pytest.mark.parametrize("dated", [True, False], ids=["dated", "undated"])
+def test_species_figures_and_ranks_on_a_touch_screen(page, dated):
+    if not dated:   # first observation: a dash, without a link
+        def undated(route):
+            r = route.fetch()
+            body = r.json()
+            for a in body["assets"]:
+                a["taken_at"] = None
+            route.fulfill(response=r, json=body)
+        page.route("**/api/species/5219243*", undated)
     _go(page, "#species/5219243")
     page.wait_for_selector(".spkpis b")
+    assert ("—" in page.inner_text(".spkpis")) is not dated
     page.evaluate(COARSE)
+    figures = page.evaluate(FIGURES)
+    # the text of the label: Chromium counts the touch area of its links in the size of the label itself
+    assert all(f["figure"] <= f["label"] + 1 for f in figures), figures            # figure above its label
+    for row in {f["top"] for f in figures}:                                        # and level with the others of its row
+        level = [f["figure"] for f in figures if f["top"] == row]
+        assert max(level) - min(level) < 1, figures
     got = page.evaluate("""() => ({
-        kpis: $$('.spkpis > div').map(d => [d.querySelector('b').getBoundingClientRect().bottom, d.querySelector('span').getBoundingClientRect().top]),
         crumbs: $$('.crumbs .sep').map(s => { const m = r => (r.top + r.bottom) / 2, a = s.previousElementSibling.getBoundingClientRect(), b = s.getBoundingClientRect();
           return b.left >= a.right - 1 && b.top < a.bottom ? Math.abs(m(a) - m(b)) : 0; }),
         heights: $$('.crumbs a, .spkpis a').map(a => a.getBoundingClientRect().height) })""")
