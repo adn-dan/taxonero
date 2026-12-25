@@ -11,6 +11,7 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass, field
+from email.utils import parsedate_to_datetime
 from pathlib import Path
 
 import httpx
@@ -77,6 +78,19 @@ FOSSILS_URL = (f"{GBIF}/occurrence/search?limit=0&basisOfRecord=FOSSIL_SPECIMEN&
                "&facetLimit=1200000&facetMincount=1")   # 1,200,000: the most GBIF allows for one facet
 FOSSILS_TTL = 365 * 86400
 AREAS_IN_MEMORY = 8   # areas kept decoded (5 to 10 MB of memory each); photos come by date, often from the same area
+
+
+def retry_delay(r: httpx.Response, attempt: int) -> float:
+    """Wait before asking again (s, a minute at most): Retry-After, in seconds or as a date, otherwise progressive."""
+    value = r.headers.get("Retry-After") or ""
+    try:
+        delay = float(value)
+    except ValueError:
+        try:
+            delay = parsedate_to_datetime(value).timestamp() - time.time()
+        except ValueError:
+            delay = 2.0 ** attempt
+    return min(max(delay, 0.0), 60.0) if delay == delay else min(2.0 ** attempt, 60.0)   # "nan" is a valid float
 
 
 def is_outage(e: BaseException) -> bool:
@@ -193,10 +207,10 @@ class Taxonomy:
                 log.warning("%s answers %d: no new attempt", service, r.status_code)
                 break
             if r.status_code in (429, 500, 502, 503, 504):
-                delay = float(r.headers.get("Retry-After") or 2 ** attempt)
+                delay = retry_delay(r, attempt)
                 # Normal retry (GBIF rate cap): a final failure goes up to the caller, which reports it.
-                log.info("%s answers %d, new attempt in %.0f s", httpx.URL(url).host, r.status_code, min(delay, 60))
-                time.sleep(min(delay, 60))
+                log.info("%s answers %d, new attempt in %.0f s", httpx.URL(url).host, r.status_code, delay)
+                time.sleep(delay)
                 continue
             r.raise_for_status()
             # Some GBIF endpoints (e.g. iucnRedListCategory) answer an empty body without data.
@@ -221,7 +235,7 @@ class Taxonomy:
             if self.fail_fast and r.status_code in (500, 502, 503, 504):
                 break
             if r.status_code in (429, 500, 502, 503, 504):
-                time.sleep(min(float(r.headers.get("Retry-After") or 2 ** attempt), 60))
+                time.sleep(retry_delay(r, attempt))
                 continue
             if r.status_code == 204:
                 return b""

@@ -4155,3 +4155,31 @@ def test_models_kept_at_the_end_of_the_queue(tmp_path, monkeypatch, device, minu
     w._both_phases({"analyzed": 0}, lambda: True)
     assert w.models_loaded is not unloaded
     w.client.close()
+
+
+def test_retry_after_as_seconds_or_date(monkeypatch):
+    """RFC 9110: Retry-After is a number of seconds or a date. Never more than a minute, nor a crash."""
+    import time
+    from email.utils import formatdate
+    import httpx
+    from taxonero import store
+    from taxonero.taxonomy import Taxonomy
+    tx = Taxonomy(store.connect(":memory:"))
+    tx.min_interval = 0.0
+    waits, header = [], []
+
+    def handler(req):
+        return httpx.Response(429, headers={"Retry-After": header.pop(0)}) if header else httpx.Response(200, json={"ok": 1})
+    tx.http = httpx.Client(transport=httpx.MockTransport(handler))
+    monkeypatch.setattr(time, "sleep", waits.append)
+    now = time.time()
+    values = ["7", formatdate(now + 20, usegmt=True), formatdate(now + 9000, usegmt=True), formatdate(now - 50, usegmt=True), "soon"]
+    for fetch in (tx._fetch, tx.fetch_bytes):
+        waits.clear()
+        header[:] = values
+        assert fetch("https://api.gbif.org/v1/x")
+        assert waits[0] == 7 and 17 <= waits[1] <= 20 and waits[2] == 60 and waits[3] == 0 and waits[4] == 16
+        waits.clear()
+        header[:] = ["9000", "-3", "nan"]
+        fetch("https://api.gbif.org/v1/x")
+        assert waits == [60, 0, 4]
