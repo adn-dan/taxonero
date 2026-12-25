@@ -217,8 +217,8 @@ function drawInfo() {
     // Candidates below 1 % are only noise; at least 3 are kept for comparison.
     const shownC = V.shownC = d.candidates.filter((c, k) => k < 3 || c.p >= 0.01).length;
     h += `<section><div class="sectit">${tr('cand.title')} <span style="text-transform:none;letter-spacing:0">· ${tr('cand.hint')}</span></div>
-      ${d.candidates.slice(0, shownC).map((c, k) => `<div class="cand${c.gbif_key === d.taxon_key ? ' top' : ''}" data-k="${k}" role="button" tabindex="0" title="${esc(tr('cmp.hint'))}">
-      <span class="k">${k + 1}</span><span><span class="cn" data-ck="${c.gbif_key || ''}">${candName(c)}</span><small>${c.lineage?.family ? `<a href="#family/${encodeURIComponent(c.lineage.family)}">${esc(c.lineage.family)}</a>` : ''} · <span class="dot ${c.plausibility}"></span>${tr(`plaus.${c.plausibility || 'unknown'}`)}</small>
+      ${d.candidates.slice(0, shownC).map((c, k) => `<div class="cand${c.gbif_key === d.taxon_key ? ' top' : ''}" data-k="${k}" title="${esc(tr('cmp.hint'))}">
+      <span class="k">${k + 1}</span><span><button type="button" class="cn" data-ck="${c.gbif_key || ''}">${candName(c)}</button><small>${c.lineage?.family ? `<a href="#family/${encodeURIComponent(c.lineage.family)}">${esc(c.lineage.family)}</a>` : ''} · <span class="dot ${c.plausibility}"></span>${tr(`plaus.${c.plausibility || 'unknown'}`)}</small>
       <div class="bar"><i style="width:${Math.round(c.p / maxp * 100)}%"></i></div></span><span class="p${c.p < 0.005 ? ' low' : ''}">${fmtProb(c.p)}</span></div>`).join('')}
       <div class="candmore">${tr('cand.none')}<button class="linkbtn" id="b-taxon2">${tr('cand.search_link')}</button></div></section>`;
   }

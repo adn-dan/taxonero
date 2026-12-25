@@ -81,7 +81,7 @@ function starTiles() {
     let b = tl.querySelector('.star');
     if (!b) { b = document.createElement('button'); b.className = 'star'; tl.appendChild(b); }
     b.classList.toggle('on', on); b.textContent = on ? '★' : '☆';
-    b.title = t(on ? (c.chosen ? 'cover.chosen' : 'cover.auto') : 'cover.set');
+    b.title = b.ariaLabel = t(on ? (c.chosen ? 'cover.chosen' : 'cover.auto') : 'cover.set');
   });
 }
 /* Choose the main photo of a taxon (from the record or the viewer); clicking it again: back to the automatic choice. */
@@ -107,7 +107,7 @@ function wikiCardHTML(id) {
   return `<div class="wbar">
       <button class="chip" data-ws="wikipedia">${t('wiki.wikipedia')}</button>
       <button class="chip" data-ws="wikispecies">Wikispecies</button>
-      <select class="pill" id="${id}wlang"></select></div>
+      <select class="pill" id="${id}wlang" aria-label="${esc(t('wiki.lang'))}"></select></div>
     <div class="wbody" id="${id}wbody"><div class="empty">${t('common.loading')}</div></div>`;
 }
 function bindMapWiki(P, root) {

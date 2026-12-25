@@ -319,7 +319,7 @@ def test_tile_opens_with_keyboard(page):
     page.goto(page.url.split("#")[0] + "#photos")
     page.wait_for_selector("#pgrid .tile")
     before = page.evaluate("fetch('/api/review-stats').then(r => r.json())")
-    page.focus("#pgrid .tile >> nth=0")
+    page.focus("#pgrid .tile .open >> nth=0")
     page.keyboard.press("Enter")
     page.wait_for_selector("#viewer.on")
     page.wait_for_timeout(500)
@@ -761,9 +761,8 @@ def test_manual_location(page):
 
 def _photo_viewer(page):
     """Viewer opened on a photo awaiting review."""
-    page.goto(page.url.split("#")[0] + "#photos")
-    page.click("#pfilters [data-f=all]")
-    page.wait_for_selector("#pfilters [data-f=all].on")
+    page.goto(page.url.split("#")[0] + "#photos?filter=all")
+    page.wait_for_function("STATE.view === 'photos' && !P.embedded && P.filter === 'all' && P.done === P.seq")
     page.wait_for_selector("#pgrid .tile")
     i = page.evaluate("P.assets.findIndex(a => a.kind !== 'VIDEO' && a.detections.some(d => d.status === 'pending'))")
     if i < 0:
@@ -1422,6 +1421,8 @@ def test_dark_theme_maps(page):
     light = page.evaluate(lum)
     assert light == sorted(light, reverse=True)
     assert "invert" not in page.eval_on_selector("#spmap .basemap", "e => getComputedStyle(e).filter")
+
+
 def test_settings_keep_what_is_typed_and_the_focus(page):
     """A setting saved redraws the page: the text being typed elsewhere stays, and the focus too."""
     _settings(page)
@@ -1460,6 +1461,54 @@ def test_settings_cards_are_spaced(page):
     gaps = page.evaluate("""() => { const c = $$('#setpanel-source > .card').map(x => x.getBoundingClientRect());
         return c.slice(1).map((r, i) => r.top - c[i].bottom); }""")
     assert gaps and min(gaps) >= 12, gaps
+
+
+NAMELESS = """root => [...document.querySelectorAll(`${root} :is(button, select, input:not([type=hidden]), [role=button], [role=separator], [role=application], [role=slider])`)]
+    .filter(e => e.getClientRects().length && !(e.getAttribute('aria-label') || e.title || e.textContent.trim() || e.labels?.length || e.placeholder))
+    .map(e => e.outerHTML.slice(0, 120))"""
+NESTED = """() => { const I = 'a[href], button, select, input, [role=button], [tabindex="0"]';
+    return $$('a[href], button, [role=button]').filter(e => e.querySelector(I)).map(e => e.outerHTML.slice(0, 120)); }"""
+
+
+def test_controls_have_a_name_and_are_not_nested(page):
+    _go(page, "#species/5219243")
+    page.wait_for_selector("#pgrid .tile .star", state="attached")
+    page.wait_for_function("!$('#spwbody').textContent.includes(t('common.loading'))")
+    assert page.get_attribute("#spwlang", "aria-label")
+    assert page.evaluate(NAMELESS, "main") == [] and page.evaluate(NESTED) == []
+    for cls, now, lo, hi in ((".vsplit", "LAYOUT.split", 20, 75), (".hsplit", "Math.round($('.spmid').getBoundingClientRect().height)", 480, 1600)):
+        el = page.locator(cls)
+        if not el.is_visible():
+            continue                                       # telephone: no dividers
+        val = lambda k, el=el: float(el.get_attribute(f"aria-value{k}"))
+        assert (val("min"), val("max")) == (lo, hi) and abs(val("now") - page.evaluate(now)) <= 1
+        before = val("now")
+        el.focus()
+        page.keyboard.press("ArrowLeft" if cls == ".vsplit" else "ArrowUp")
+        page.wait_for_function("([c, v]) => +$(c).getAttribute('aria-valuenow') < v", arg=[cls, before])
+    _photo_viewer(page)
+    page.wait_for_selector("#frame .a9s-handle-buffer, #frame .a9s-corner-handle", state="attached")
+    page.wait_for_function("$$('#frame [role=button]').every(e => e.getAttribute('aria-label'))")
+    assert page.evaluate(NAMELESS, "#viewer") == [] and page.evaluate(NESTED) == []
+    assert not page.errors, page.errors
+
+
+def test_candidate_and_star_with_the_keyboard(page):
+    _photo_viewer(page)
+    page.wait_for_selector("#vinfo .cand")
+    page.focus("#vinfo .cand button >> nth=0")
+    page.keyboard.press("Enter")
+    page.wait_for_function("CMP.open")
+    assert page.evaluate("curDet().status") == "pending"   # compared, not confirmed
+    page.keyboard.press("Escape")
+    _go(page, "#species/5219243")
+    page.wait_for_selector("#pgrid .tile .star", state="attached")
+    asked = []
+    page.route("**/api/species/*/cover", lambda r: (asked.append(r.request.post_data_json), r.fulfill(json={"cover": None})))
+    page.focus("#pgrid .tile .star >> nth=0")
+    page.keyboard.press("Enter")
+    page.wait_for_function("$('#toast')?.textContent")
+    assert len(asked) == 1 and not page.evaluate("V.open") and not page.errors, page.errors
 
 
 def test_keyboard_shortcuts_help(page):

@@ -405,7 +405,7 @@ function tileHTML(a, i) {
   const date = a.taken_at ? fmtDate(a.taken_at, { day: 'numeric', month: 'short', year: 'numeric' }) : '';
   const shade = !P.embedded ? (names && `<b>${esc(names)}</b><small>${t('count.subjects', { n: live.length })}</small>`)
     : `<b>${esc(names || date)}</b><small>${esc([date, a.city].filter(Boolean).join(' · '))}</small>`;
-  return `<div class="tile${isSel(a.asset_id) ? ' sel' : ''}" data-i="${i}" role="button" tabindex="0" aria-label="${esc([names, date].filter(Boolean).join(', ') || t('nav.photos'))}" style="flex-grow:${ar};width:${Math.round(ar * 210)}px"><span class="stack" hidden></span>
+  return `<div class="tile${isSel(a.asset_id) ? ' sel' : ''}" data-i="${i}" style="flex-grow:${ar};width:${Math.round(ar * 210)}px"><button type="button" class="open" aria-label="${esc([names, date].filter(Boolean).join(', ') || t('nav.photos'))}"></button><span class="stack" hidden></span>
     <img loading="lazy" draggable="false" src="/api/thumb/${a.asset_id}?size=thumbnail" alt="">
     <div class="st">${tileStatus(a)}</div>${a.kind === 'VIDEO' ? `<span class="vid" title="${esc(t('video.keyframe'))}">▶</span>` : ''}<i class="tick" title="${esc(t('photos.select_hint'))}"></i>
     ${shade ? `<div class="shade">${shade}</div>` : ''}</div>`;
@@ -617,7 +617,7 @@ function showTlMonth(m, off) {
 let tlTick = false;
 window.addEventListener('scroll', () => { if (!tlTick) { tlTick = true; requestAnimationFrame(() => { tlTick = false; markTimeline(); }); } }, { passive: true });
 /* Keyboard in the grid: arrows from one photo to the next (up and down: the closest photo of the neighbouring
-   row). Enter opens, Space selects in selection mode (core.js). */
+   row). Enter and Space: the button of the tile. */
 $('#pgrid').addEventListener('keydown', e => {
   const tl = e.target.closest?.('.tile'); if (!tl || !['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.key)) return;
   const tiles = $$('#pgrid .tile'), k = tiles.indexOf(tl);
@@ -635,7 +635,7 @@ $('#pgrid').addEventListener('keydown', e => {
   }
   if (!next) return;
   e.preventDefault();
-  next.focus();
+  next.querySelector('.open').focus({ preventScroll: true });
   next.scrollIntoView({ block: 'nearest' });
 });
 /* Back from the viewer: only the tiles of the reviewed photos are redrawn, the grid and its position stay. */

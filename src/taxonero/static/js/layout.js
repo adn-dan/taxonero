@@ -7,7 +7,8 @@ const LAYOUT = { ...LAYOUT_DEFAULT };
 try { Object.assign(LAYOUT, JSON.parse(localStorage.getItem('layout') || '{}')); } catch (e) {}
 const saveLayout = () => { try { localStorage.setItem('layout', JSON.stringify(LAYOUT)); } catch (e) {} };
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
-const separator = (cls, orient) => `<div class="${cls}" tabindex="0" role="separator" aria-orientation="${orient}" title="${esc(t('layout.drag'))}"></div>`;
+const SPLIT = [20, 75], BLOCKH = [480, 1600];   // bounds: share of the left column (%), height of the block (px)
+const separator = (cls, orient, [lo, hi]) => `<div class="${cls}" tabindex="0" role="separator" aria-orientation="${orient}" aria-valuemin="${lo}" aria-valuemax="${hi}" aria-label="${esc(t('layout.drag'))}" title="${esc(t('layout.drag'))}"></div>`;
 /* opts: start() -> state at the start of the gesture; move(dx, dy, state); step(direction) for the keyboard; reset(); done(). */
 function splitter(handle, opts) {
   if (!handle) return;
@@ -30,11 +31,13 @@ function splitter(handle, opts) {
    the whole height: bottom of the map and bottom of the article aligned, the article text scrolls in its box. */
 function midHTML(id, hint) {
   return `<div class="spmidc"><div class="spmid">
-      <section class="card spwiki">${wikiCardHTML(id)}</section>${separator('vsplit', 'vertical')}${mapCardHTML(id, hint)}
-    </div>${separator('hsplit', 'horizontal')}</div>`;
+      <section class="card spwiki">${wikiCardHTML(id)}</section>${separator('vsplit', 'vertical', SPLIT)}${mapCardHTML(id, hint)}
+    </div>${separator('hsplit', 'horizontal', BLOCKH)}</div>`;
 }
 function applyMid() {
   $$('.spmid').forEach(m => { m.style.setProperty('--split', `${LAYOUT.split}%`); m.style.setProperty('--blockh', `${LAYOUT.blockh}px`); });
+  $$('.vsplit').forEach(x => { x.ariaValueNow = Math.round(LAYOUT.split); });
+  $$('.hsplit').forEach(x => { x.ariaValueNow = Math.round(LAYOUT.blockh); });
 }
 function bindMid(P, root) {
   const mid = root.querySelector('.spmid'), refit = () => requestAnimationFrame(() => { if (P.map?.getContainer().isConnected) P.map.invalidateSize(); });
@@ -43,12 +46,12 @@ function bindMid(P, root) {
   applyMid();
   splitter(root.querySelector('.vsplit'), {
     start: () => ({ split: LAYOUT.split, w: mid.getBoundingClientRect().width }),
-    move: (dx, dy, s) => { LAYOUT.split = clamp(s.split + dx / s.w * 100, 20, 75); applyMid(); },
-    step: d => { LAYOUT.split = clamp(LAYOUT.split + d * 5, 20, 75); applyMid(); },
+    move: (dx, dy, s) => { LAYOUT.split = clamp(s.split + dx / s.w * 100, ...SPLIT); applyMid(); },
+    step: d => { LAYOUT.split = clamp(LAYOUT.split + d * 5, ...SPLIT); applyMid(); },
     reset: () => { LAYOUT.split = LAYOUT_DEFAULT.split; applyMid(); }, done: refit });
   splitter(root.querySelector('.hsplit'), {
     start: () => ({ blockh: mid.getBoundingClientRect().height }),
-    move: (dx, dy, s) => { LAYOUT.blockh = Math.round(clamp(s.blockh + dy, 480, 1600)); applyMid(); },
-    step: d => { LAYOUT.blockh = Math.round(clamp(mid.getBoundingClientRect().height + d * 40, 480, 1600)); applyMid(); },
+    move: (dx, dy, s) => { LAYOUT.blockh = Math.round(clamp(s.blockh + dy, ...BLOCKH)); applyMid(); },
+    step: d => { LAYOUT.blockh = Math.round(clamp(mid.getBoundingClientRect().height + d * 40, ...BLOCKH)); applyMid(); },
     reset: () => { LAYOUT.blockh = LAYOUT_DEFAULT.blockh; applyMid(); }, done: refit });
 }

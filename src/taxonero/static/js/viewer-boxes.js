@@ -14,6 +14,17 @@ const anno = Annotorious.createImageAnnotator($('#photo'), {
 });
 const pz = Panzoom($('#pz'), { minScale: 1, maxScale: 8, contain: 'outside', excludeClass: 'pz-skip', cursor: '' });
 
+/* Annotorious gives no name to its layer nor to the handles it adds around the selected box. */
+const HANDLE_NAMES = { topleft: 'box.tl', topright: 'box.tr', bottomright: 'box.br', bottomleft: 'box.bl' };
+function nameHandles() {
+  const layer = $('#frame .a9s-annotationlayer'); if (layer) layer.setAttribute('aria-label', t('box.layer'));
+  $$('#frame .a9s-annotationlayer [role=button]').forEach(b => {
+    const corner = b.closest('[class*="a9s-corner-handle-"]')?.getAttribute('class').match(/a9s-corner-handle-(\w+)/)?.[1];
+    b.setAttribute('aria-label', t(HANDLE_NAMES[corner] || 'box.resize'));
+  });
+}
+new MutationObserver(nameHandles).observe($('#frame'), { childList: true, subtree: true });
+
 let drawing = false;   // draw mode (B or icon): a single box, then back to normal mode
 const zoomed = () => pz.getScale() > 1.001;
 function syncDraw() {
