@@ -29,7 +29,7 @@ install -Dm644 "$here/icons/taxonero.svg" "$root/usr/share/icons/hicolor/scalabl
 install -Dm644 "$here/taxonero.desktop" "$root/usr/share/applications/taxonero.desktop"
 
 # System libraries used by the application window (Qt WebEngine, installed at first launch) and
-# sometimes missing on a desktop installation: recommended, not required.
+# sometimes missing on a light desktop installation: recommended, not required. One missing, and the window does not open.
 maintainer="Dan <245003188+adn-dan@users.noreply.github.com>"
 summary="Self-hosted AI species identification for your photos"
 
@@ -45,7 +45,7 @@ Maintainer: $maintainer
 Section: graphics
 Priority: optional
 Homepage: https://github.com/adn-dan/taxonero
-Recommends: libxcb-cursor0, libxkbcommon-x11-0, libnss3, libegl1
+Recommends: libxcb-cursor0, libxkbcommon-x11-0, libnss3, libegl1, libgl1, libasound2t64 | libasound2, libbrotli1, libdbus-1-3, libfontconfig1, libfreetype6, libglib2.0-0t64 | libglib2.0-0, libgssapi-krb5-2, libwayland-cursor0, libxcb-glx0, libxcb-icccm4, libxcb-keysyms1, libxcb-shape0, libxcomposite1, libxdamage1, libxext6, libxfixes3, libxkbfile1, libxrandr2, libxtst6
 Description: $summary
  Identifies the species in your photos (birds, mammals, insects, plants, fungi...)
  from Immich, a local folder or a photo application. On first launch, installs
@@ -63,6 +63,9 @@ Summary: $summary
 License: AGPL-3.0-only
 URL: https://github.com/adn-dan/taxonero
 Recommends: xcb-util-cursor, libxkbcommon-x11, nss, mesa-libEGL
+$(for lib in libGL.so.1 libasound.so.2 libdbus-1.so.3 libfontconfig.so.1 libfreetype.so.6 libwayland-cursor.so.0 libxcb-icccm.so.4 \
+    libxcb-keysyms.so.1 libXcomposite.so.1 libXdamage.so.1 libXext.so.6 libXfixes.so.3 libxkbfile.so.1 libXrandr.so.2 libXtst.so.6; do
+    echo "Recommends: $lib()(64bit)"; done)
 AutoReqProv: no
 %global debug_package %{nil}
 %global __strip /bin/true
