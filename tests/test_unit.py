@@ -4984,6 +4984,49 @@ def test_article_unreachable_is_not_a_missing_page(tmp_path, monkeypatch):
         1: (502, "wiki_unavailable"), 2: (404, "no_page"), 3: (502, "wiki_unavailable")}
 
 
+def test_search_by_synonym_leads_to_the_accepted_name(tmp_path, monkeypatch):
+    """A synonym finds its accepted taxon, named only once, with the name typed ("matched"). Order: exact accepted name, exact
+    synonym, beginnings. Same answer from the GBIF API when there is no local copy; a doubtful name is not offered."""
+    import sqlite3
+    from taxonero.backbone import SCHEMA, Backbone
+    from taxonero.taxonomy import Taxonomy
+    rows = [(1, None, "SPECIES", "ACCEPTED", "Parrotus longinomen"), (2, 1, "SPECIES", "SYNONYM", "Parrotus novus"),
+            (3, None, "SPECIES", "ACCEPTED", "Parrotus novusculus"), (4, None, "SPECIES", "DOUBTFUL", "Parrotus novusdub"),
+            (5, 1, "SPECIES", "HETEROTYPIC_SYNONYM", "Parrotus novusbis"), (6, None, "GENUS", "ACCEPTED", "Parrotus"),
+            (7, 1, "SPECIES", "SYNONYM", "Parrotus longinomen")]
+    path = tmp_path / "bb.sqlite"
+    db = sqlite3.connect(path)
+    db.executescript(SCHEMA)
+    db.executemany("INSERT INTO taxon (key, accepted, rank, status, name) VALUES (?, ?, ?, ?, ?)", rows)
+    db.executemany("INSERT INTO taxon (key, rank, status, name) VALUES (?, 'SPECIES', 'ACCEPTED', ?)",
+                   [(100 + i, f"Parrotus aaaaaa{i:03d}") for i in range(80)])
+    db.execute("INSERT OR REPLACE INTO meta VALUES ('version', 'test')")
+    db.commit()
+    bb = Backbone(path)
+    local = lambda q: [(h["gbif_key"], h.get("matched")) for h in bb.search(q)]
+    assert local("parrotus NOVUS") == [(1, "Parrotus novus"), (3, None)]
+    assert local("Parrotus longinomen") == [(1, None)] and local("Parrotus novusd") == []
+    assert local("Parrotus")[0] == (6, None)   # exact name, not lost behind the 80 species of the genus
+
+    answers = {k: {"key": k, "acceptedKey": a, "rank": r, "status": st, "taxonomicStatus": st, "canonicalName": n, "synonym": a is not None}
+               for k, a, r, st, n in rows}
+
+    def get(self, url, params=None, ttl=0):
+        if url.endswith("/search"):
+            return {"results": []}
+        if url.endswith("/suggest"):   # as GBIF answers: no acceptedKey here
+            return [{k: v for k, v in answers[i].items() if k != "acceptedKey"} for i in (3, 5, 2, 4) if answers[i]["canonicalName"].lower().startswith(params["q"].lower())]
+        return answers[int(url.rsplit("/", 1)[1])]
+    monkeypatch.setattr(Taxonomy, "get", get)
+    (tmp_path / "app").mkdir()
+    s, w = _local_worker(tmp_path / "app")
+    with _web(s, w) as web:
+        got = [(h["gbif_key"], h.get("matched")) for h in web.get("/api/taxa/search", params={"q": "parrotus novusb"}).json()]
+        assert got == [(1, "Parrotus novusbis")] == local("parrotus novusb")
+        exact = web.get("/api/taxa/search", params={"q": "Parrotus novus"}).json()
+    assert {h["gbif_key"] for h in exact} == {1, 3}
+
+
 def test_interface_says_trial_mode_not_dry_run():
     import re
     root = Path(__file__).parent.parent / "src" / "taxonero" / "static" / "i18n"

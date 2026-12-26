@@ -1824,3 +1824,11 @@ def test_far_tiles_leave_the_page(page):
     real = page.evaluate("() => { fillGaps($$('#pgrid .tgap')); return $('#pgrid').offsetHeight; }")
     assert abs(low - real) < 0.03 * real, (low, real)
     assert not page.errors, page.errors
+def test_synonym_shown_with_its_accepted_name(page):
+    page.route("**/api/taxa/search*", lambda r: r.fulfill(json=[{"gbif_key": 6170530, "name": "Trichoglossus haematodus moluccanus", "rank": "subspecies",
+                                                                "common": "", "matched": "Trichoglossus moluccanus"}]))
+    page.evaluate("() => { window._t = pickTaxon(); }")
+    page.fill("#tp-q", "Trichoglossus moluccanus")
+    page.wait_for_selector("#tp-res [data-key]")
+    assert page.inner_text("#tp-res [data-key]").startswith("Trichoglossus moluccanus → Trichoglossus haematodus moluccanus")
+    _no_overflow(page)

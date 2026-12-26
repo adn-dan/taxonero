@@ -135,6 +135,17 @@ def local_version(path: Path) -> str | None:
         return None
 
 
+SEARCH_RANKS = ("SPECIES", "GENUS", "FAMILY", "SUBSPECIES", "ORDER", "CLASS")
+
+
+def rank_hits(q: str, hits: list[dict]) -> list[dict]:
+    """Order of a name search, the same with the local copy and with the GBIF API: exact accepted name, exact synonym, then
+    the rest by rank, accepted names before synonyms (stable: the order given breaks the ties)."""
+    q, order = q.strip().lower(), {"species": 0, "genus": 1, "family": 2, "subspecies": 3}
+    return sorted(hits, key=lambda h: (0 if (h["name"] or "").lower() == q else 1 if (h.get("matched") or "").lower() == q else 2,
+                                       order.get(h["rank"], 4), bool(h.get("matched"))))
+
+
 class Backbone:
     """Read-only. Responses in the same format as the GBIF API, so that Taxonomy has nothing else to change."""
 
@@ -184,17 +195,25 @@ class Backbone:
 
 
     def search(self, q: str, lang: str = "fr", limit: int = 12) -> list[dict]:
-        """Search by the start of a scientific or common name (viewer search field): accepted
-        taxa, species first, common name in the names language if there is one."""
+        """Search by the start of a scientific or common name (viewer search field): accepted taxa, common name in the names
+        language if there is one. A synonym leads to its accepted taxon ("matched": the name found). Order: rank_hits."""
         q = q.strip().replace("\\", "").replace("%", "").replace("_", "")
         if len(q) < (1 if CJK.search(q) else 2):   # one character is a name in Chinese and Japanese (熊: bear)
             return []
-        ranks = ("SPECIES", "GENUS", "FAMILY", "SUBSPECIES", "ORDER", "CLASS")
+        ranks = SEARCH_RANKS
+        marks = ",".join("?" * len(ranks))
         hits: dict[int, dict] = {}
-        for r in self.db.execute(
-                f"SELECT key, name, rank FROM taxon WHERE name LIKE ? AND status = 'ACCEPTED' AND rank IN ({','.join('?' * len(ranks))}) LIMIT 60",
-                (q + "%", *ranks)):
-            hits.setdefault(r["key"], {"gbif_key": r["key"], "name": r["name"], "rank": r["rank"].lower(), "common": ""})
+        # The exact name first, then the beginnings: a short name is not lost behind 60 longer ones.
+        for test, value in (("name = ? COLLATE NOCASE", q), ("name LIKE ?", q + "%")):
+            for r in self.db.execute(f"SELECT key, name, rank FROM taxon WHERE {test} AND status = 'ACCEPTED' AND rank IN ({marks}) LIMIT 60",
+                                     (value, *ranks)):
+                hits.setdefault(r["key"], {"gbif_key": r["key"], "name": r["name"], "rank": r["rank"].lower(), "common": ""})
+        for test, value in (("s.name = ? COLLATE NOCASE", q), ("s.name LIKE ?", q + "%")):
+            for r in self.db.execute(f"SELECT t.key, t.name, t.rank, s.name AS matched FROM taxon s JOIN taxon t ON t.key = s.accepted "
+                                     f"WHERE {test} AND s.accepted IS NOT NULL AND t.rank IN ({marks}) LIMIT 60", (value, *ranks)):
+                if r["matched"] != r["name"]:   # same name by another author: nothing to explain
+                    hits.setdefault(r["key"], {"gbif_key": r["key"], "name": r["name"], "rank": r["rank"].lower(), "common": "",
+                                               "matched": r["matched"]})
         for r in self.db.execute(
                 "SELECT coalesce(t.accepted, t.key) AS key, v.name AS common, v.lang FROM vernacular v JOIN taxon t ON t.key = v.key "
                 "WHERE v.name LIKE ? LIMIT 200", (q + "%",)):
@@ -204,8 +223,7 @@ class Backbone:
             h = hits.setdefault(t["key"], {"gbif_key": t["key"], "name": t["name"], "rank": t["rank"].lower(), "common": ""})
             if not h["common"] or r["lang"] == lang:
                 h["common"] = r["common"]
-        order = {"species": 0, "genus": 1, "family": 2, "subspecies": 3}
-        out = sorted(hits.values(), key=lambda h: (order.get(h["rank"], 4), not h["common"], len(h["name"])))[:limit]
+        out = rank_hits(q, sorted(hits.values(), key=lambda h: (not h["common"], len(h.get("matched") or h["name"]))))[:limit]
         for h in out:   # found by scientific name: its common name in the names language, if there is one
             if not h["common"]:
                 r = self.db.execute("SELECT name FROM vernacular WHERE key = ? AND lang = ? LIMIT 1", (h["gbif_key"], lang)).fetchone()

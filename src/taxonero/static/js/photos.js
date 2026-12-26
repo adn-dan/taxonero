@@ -287,7 +287,7 @@ function pickTaxon(title, sub = '') {
       let html;
       try {
         const res = await api(`/api/taxa/search?q=${encodeURIComponent(q)}`);
-        html = res.map(r => `<button type="button" data-key="${r.gbif_key}"><i>${esc(r.name)}</i> ${esc(r.common)} <small>${esc(rankName(r.rank))}</small></button>`).join('')
+        html = res.map(r => `<button type="button" data-key="${r.gbif_key}">${r.matched ? `<i>${esc(r.matched)}</i> → ` : ''}<i>${esc(r.name)}</i> ${esc(r.common)} <small>${esc(rankName(r.rank))}</small></button>`).join('')
           || `<p class="sub" role="status">${t('search.none')}</p>`;
       } catch (e) { html = `<p class="sub" role="alert">${esc(e.message)}</p>`; }
       if (mine !== req || !dlg.open) return;

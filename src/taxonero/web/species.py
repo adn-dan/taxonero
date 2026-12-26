@@ -14,6 +14,7 @@ from pydantic import BaseModel
 
 from .. import facts, ranges, refphotos, store, wiki
 from ..autoconfirm import auto_threshold
+from ..backbone import SEARCH_RANKS, rank_hits
 from ..taxonomy import ISO3, to_json
 from .context import fail
 
@@ -129,21 +130,28 @@ def register(app, c) -> None:
     def taxa_search(q: str):
         if tx.local:
             return tx.local.search(q, s.names_lang)
-        out, seen = [], set()
+        out: dict[int, dict] = {}
+
+        def add(r: dict, common: str = "", matched: bool = False) -> None:
+            """Accepted taxon of an answer; a synonym leads to it, as in the local copy (Backbone.search)."""
+            name = None
+            if r.get("synonym"):
+                accepted = r.get("acceptedKey") or tx.get(f"https://api.gbif.org/v1/species/{r['key']}").get("acceptedKey")
+                if not accepted:
+                    return
+                name, r = r.get("canonicalName"), tx.get(f"https://api.gbif.org/v1/species/{accepted}")
+            status = r.get("status") or r.get("taxonomicStatus") or "ACCEPTED"
+            if status != "ACCEPTED" or r.get("rank") not in SEARCH_RANKS or r["key"] in out:
+                return
+            hit = {"gbif_key": r["key"], "name": r.get("canonicalName"), "rank": r["rank"].lower(), "common": common}
+            out[r["key"]] = hit | ({"matched": name} if matched and name and name != hit["name"] else {})
+
         for r in tx.get("https://api.gbif.org/v1/species/search",
-                           {"q": q, "qField": "VERNACULAR", "datasetKey": GBIF_BACKBONE, "limit": 8}).get("results", []):
-            key = r.get("nubKey") or r.get("key")
-            if key and key not in seen:
-                seen.add(key)
-                verna = next((v["vernacularName"] for v in r.get("vernacularNames", []) if v.get("language") == ISO3.get(s.names_lang)), "")
-                out.append({"gbif_key": key, "name": r.get("canonicalName"), "rank": r.get("rank", "").lower(), "common": verna})
-        for r in tx.get("https://api.gbif.org/v1/species/suggest", {"q": q, "limit": 8}):
-            if r.get("key") not in seen:
-                seen.add(r["key"])
-                out.append({"gbif_key": r["key"], "name": r.get("canonicalName"), "rank": r.get("rank", "").lower(), "common": ""})
-        order = {"species": 0, "genus": 1, "family": 2, "subspecies": 3}
-        out.sort(key=lambda r: order.get(r["rank"], 4))  # stable sort: keeps the GBIF relevance order
-        return out[:12]
+                        {"q": q, "qField": "VERNACULAR", "datasetKey": GBIF_BACKBONE, "limit": 8}).get("results", []):
+            add(r, next((v["vernacularName"] for v in r.get("vernacularNames", []) if v.get("language") == ISO3.get(s.names_lang)), ""))
+        for r in tx.get("https://api.gbif.org/v1/species/suggest", {"q": q, "limit": 12}):
+            add(r, matched=True)
+        return rank_hits(q, list(out.values()))[:12]
 
     # -- species, tree, map, stats ----------------------------------------
 
