@@ -55,7 +55,7 @@ never modified.**
   range map, article), reached from the classification of a species, the Tree view or a group header; statistics (accumulation curve, seasonality, map of all observations,
   countries, Red List, gear, review summary); CSV export.
 - Search bar with suggestions while typing: species and ranks, common names in every language and scientific
-  names, accents ignored; arrow keys and Enter to open.
+  names, accents ignored; a synonym leads to the accepted name; arrow keys and Enter to open.
 - **Bursts**: photos from the same camera taken less than 2 min apart (and less than 1 km), at most 10 min
   from first to last (a long walk is not a burst). In the grid, one
   "×N" tile per burst ("Stacked bursts" toggle): selecting it takes the whole burst. Detections awaiting review
@@ -149,7 +149,8 @@ The tool is a separate service that talks to Immich through its public API only.
 |---|---|---|
 | Wildlife detection | [MegaDetector v6](https://github.com/microsoft/Pytorch-Wildlife), RT-DETR variant `MDV6-apa-rtdetr-e` | Apache 2.0 |
 | Plant, fungus and small animal detection | [OWLv2](https://huggingface.co/google/owlv2-base-patch16-ensemble) (open vocabulary: "a flower", "a mushroom", "an insect"…) | Apache 2.0 |
-| Identification | [BioCLIP 2](https://huggingface.co/imageomics/bioclip-2) (ViT-L/14, TreeOfLife-200M, ~950,000 taxa) | MIT |
+| Identification (default) | [BioCLIP 2](https://huggingface.co/imageomics/bioclip-2) (ViT-L/14, TreeOfLife-200M, ~867,000 names) | MIT |
+| Identification (your choice) | [BioCLIP 2.5 Huge](https://huggingface.co/imageomics/bioclip-2.5-vith14) (ViT-H/14, ~866,000 names) | MIT |
 | Taxonomy, names, IUCN, occurrences | [GBIF](https://www.gbif.org/developer/summary) | CC0 / CC-BY data |
 | Multilingual names, Wikipedia and Wikispecies links | Wikidata (property P846, GBIF identifier) | CC0 |
 | At a glance: season, local presence, status in the country | GBIF (occurrences per month, species distributions such as GRIIS, reverse geocoding) | CC0 / CC-BY data |
@@ -166,12 +167,47 @@ CC-BY 4.0, checksum verified), as PytorchWildlife does; the model code (RT-DETRv
 version used so far: 112 out of 112 boxes identical on the dev photos, score difference ≤ 0.00002. An ONNX file
 given by `DETECTOR_PATH` is still used if it exists.
 
+### Choosing the identification model
+
+**Settings > AI models** (or `CLASSIFIER_MODEL`) offers two models. BioCLIP 2 stays the default, and an update never
+changes the model by itself.
+
+| | BioCLIP 2 | BioCLIP 2.5 Huge |
+|---|---|---|
+| Download | ~4.5 GB | ~7.3 GB |
+| Time of the identification step, on a CPU | 1 | about 2 times longer |
+| Memory of the whole application, on a CPU | 6.3 GB | 8.1 GB |
+| Exact species at the top of the list (569 photos) | 411 (72 %) | 440 (77 %) |
+| Confirmed automatically, OWLv2 on every photo | 239, 16 wrong | 239, 10 wrong |
+| Confirmed automatically, OWLv2 as fallback | 222, 8 wrong | 225, 4 wrong |
+
+These iNaturalist photos were also used to set the thresholds of BioCLIP 2.5: its figures are slightly flattering. A
+second subject on the photo, which the observation does not name, counts as an error for both models.
+
+- **The list of names** published with BioCLIP 2.5 has almost no reptiles nor bony fish. Taxonero adds 70,872 names:
+  52,362 that were shifted in the list, and 18,510 left out by its authors but accepted by GBIF. The latter were hardly
+  tested (105 photos, no plant): 4 were recognized.
+- **Its own thresholds**: BioCLIP 2.5 is too sure of itself, its confidence is corrected, and automatic confirmation
+  asks for 0.97 instead of 0.85. A threshold you have set yourself is not changed.
+- **Changing the model analyzes nothing again.** The photos keep their results and are counted as "analyzed by another
+  version"; **Reanalyze** (or `taxonero reanalyze outdated`) puts them back in the queue. Only detections still awaiting
+  review are replaced: what is confirmed (by you or automatically), rejected or drawn by hand does not change.
+- **Memory**: BioCLIP 2.5 reads all its files again at each photo. On a CPU, 8 GB is just enough; with 7 GB, a photo
+  takes four times longer. Set `MEM_LIMIT=10g` in `.env`. With a GPU, these files are in its own memory.
+- **Reviews are counted per model**: the threshold calibrated on your reviews starts from zero with the other model.
+- **Sex and life stage** are as reliable with both (with 2.5, 9 wrong answers out of 635 for the sex, 11 out of 1,129 for the
+  life stage); a species whose test falls under 90 % gets no answer, as before.
+- **Disk space**: the model you leave is not deleted, so that you can go back. To free the space, stop Taxonero and delete
+  its folder in `hf/hub` (`./data/hf/hub` with Docker): `models--imageomics--bioclip-2` (1.7 GB) or
+  `models--imageomics--bioclip-2.5-vith14` (3.9 GB). The lists of names of both models (2.8 and 3.3 GB) share the folder
+  `datasets--imageomics--TreeOfLife-200M`: if you delete it, the one in use is downloaded again.
+
 ### Measured results
 
 Test set: 73 French iNaturalist observations (research grade, CC0/CC-BY), all groups, deliberately
 hard (rare species, spiders, lichens). Small sample: take the figures as orders of magnitude.
 
-Full pipeline (MegaDetector + OWLv2, BioCLIP 2, GBIF geographic filter, de-duplication), measured with
+Full pipeline (MegaDetector + OWLv2, BioCLIP 2 (default model), GBIF geographic filter, de-duplication), measured with
 `dev/benchmark_e2e.py`:
 
 | Measure | Result |
@@ -236,7 +272,7 @@ On 12 photos of domestic animals, `fallback` recognizes 5 as domestic instead of
 review. int8 quantization was also measured and dropped: 5.5 points of accuracy lost for a negligible
 time gain on the whole photo.
 
-Memory: BioCLIP's text embeddings (2.7 GB) are memory-mapped, so the system can reclaim them under memory
+Memory: BioCLIP's text embeddings (2.7 GB; 3.5 GB for BioCLIP 2.5 Huge) are memory-mapped, so the system can reclaim them under memory
 pressure, and the text half of the model, useless once those embeddings are computed, is freed. Results
 are bit-for-bit identical. `MEM_LIMIT` (8 GB by default) caps the container.
 
@@ -348,7 +384,7 @@ curl -fsSL https://raw.githubusercontent.com/adn-dan/taxonero/main/deploy/truena
 The same program, on your computer, without Docker or a server. Like ComfyUI Desktop or Invoke, the app is a small
 launcher (~35 MB: uv, the program, ExifTool), the same for every machine of a given system; on first launch it
 installs, in the user folder, the PyTorch build matching the detected GPU (a few minutes, ~2 to 5 GB depending on
-the GPU, progress shown in a small window), then the AI models (~5 GB, in the same window). One executable per GPU would have weighed several GB
+the GPU, progress shown in a small window), then the AI models (~5 GB, in the same window; BioCLIP 2.5 Huge only if you choose it, ~7.3 GB). One executable per GPU would have weighed several GB
 (CUDA PyTorch) and exceeded the 2 GB per-file limit of GitHub releases.
 
 | Detected GPU | Windows | Linux | PyTorch installed |
@@ -515,12 +551,15 @@ The main ones:
   with fossils, once a year), common names and IUCN status (once per taxon), maps.
   The status is shown in **Settings > AI models**. If the API moves to a new taxonomy version, the copy is
   rebuilt at the next start.
+- `CLASSIFIER_MODEL` (default `bioclip-2`): identification model, or `bioclip-2.5-huge` (see
+  [Choosing the identification model](#choosing-the-identification-model)). The choice made in **Settings > AI models**
+  comes first.
 - `ANALYSIS_WINDOW`: time window for analysis (e.g. `01:00-07:00`), to leave the GPU to Immich's machine
   learning during the day. Within the window, the analysis keeps going until the queue is empty (at most
   `ANALYSIS_MAX_MINUTES` per cycle, 30 by default, so tags get written in between). A photo whose
   analysis fails 3 times is set aside ("Failed" filter, with a button to retry).
 - `AUTO_CONFIRM`: `rule` (default), `calibrated`, `fixed` or `off`. In `rule` mode, a detection is
-  confirmed automatically when all three conditions hold: confidence ≥ 0.85, species observed nearby
+  confirmed automatically when all three conditions hold: confidence ≥ 0.85 (0.97 with BioCLIP 2.5 Huge), species observed nearby
   (green badge) and no other candidate above 5 %. After 100 reviews, the threshold calibrated on your
   reviews (98 % target precision, Wilson lower bound) replaces it if it is stricter. On top of that, a
   group of living things where the model is often confidently wrong is never confirmed automatically: by
@@ -621,6 +660,7 @@ and run `TAXONERO_TEST_DEV=1 pytest` again. If everything passes, add the versio
 - Overlapping detections pointing to the same taxon are merged. Two different overlapping subjects
   (butterfly on a flower) stay separate.
 - BioCLIP is biased towards heavily photographed species (unbalanced training set).
+- BioCLIP 2.5 Huge has not been tried on a GPU yet.
 - Range maps are densities of GBIF observations, not official ranges (IUCN): they also reflect
   observation effort, and a few isolated observations (mislabeled captive animals) appear very faintly.
 - Domestic animals: a purely domestic species (*Felis catus*, *Equus caballus*…) is dropped outright; for
@@ -653,5 +693,5 @@ Authors, licenses and sources: [docs/screenshots/CREDITS.md](docs/screenshots/CR
 [AGPL-3.0](LICENSE). Any fork or modified version must stay open source, including when it is only
 offered as an online service (the dashboard is a web application).
 
-Models and data keep their own licenses: MegaDetector v6 RT-DETR (Apache 2.0), BioCLIP 2 (MIT), GBIF data
+Models and data keep their own licenses: MegaDetector v6 RT-DETR (Apache 2.0), BioCLIP 2 and 2.5 Huge (MIT), GBIF data
 (CC0 / CC-BY depending on the dataset), Wikidata (CC0).
