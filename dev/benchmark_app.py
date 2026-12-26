@@ -6,6 +6,8 @@ thresholds of 2.5 are set on. Half "tune" only.
     python dev/benchmark_app.py embed --model 2.5
     python dev/benchmark_app.py top                 # 20 best names of each crop, for a series of temperatures
     python dev/benchmark_app.py report              # calibration, species threshold, auto-confirmation
+    python dev/benchmark_app.py top --half          # same names with the text embeddings in half precision, as on a GPU
+    python dev/benchmark_app.py half                # what that changes: first names, decisions, auto-confirmations
 
 HF_HOME must point to a folder with OWLv2. Results in data/dev/bioclip25/app-tune.
 """
@@ -116,15 +118,21 @@ def top(args) -> None:
     for listed, _, used in parts:
         labels += [lineage for (lineage, _), u in zip(listed, used) if u]
     out = {}
+    def product(some: np.ndarray, emb: np.ndarray) -> np.ndarray:
+        if not args.half:
+            return some @ emb
+        # Kept in half precision, computed in full precision by pieces (SpeciesModel.logits).
+        return np.concatenate([some @ emb[:, a:a + 65536].astype(np.float16).astype(np.float32) for a in range(0, emb.shape[1], 65536)], 1)
+
     for i in range(0, len(x), 64):
-        z = scale * np.concatenate([(x[i:i + 64] @ emb)[:, used] for _, emb, used in parts], 1)
+        z = scale * np.concatenate([product(x[i:i + 64], emb)[:, used] for _, emb, used in parts], 1)
         best = np.argpartition(z, -K, 1)[:, -K:]
         for j, row in enumerate(z):
             m, b = float(row.max()), best[j][np.argsort(-row[best[j]])]
             d = (row - m).astype(np.float64)
             out[keys[i + j]] = {"names": [labels[n] for n in b], "logits": [float(v) for v in d[b]],
                                 "sum": {str(t): float(np.log(np.exp(d / t).sum())) for t in TEMPERATURES}}
-    write(OUT / f"top-{args.model}.json", json.dumps(out))
+    write(OUT / f"top-{args.model}{'-half' if args.half else ''}.json", json.dumps(out))
     print(len(out), "images,", len(labels), "names")
 
 
@@ -162,7 +170,7 @@ class Decisions:
                         backbone=ROOT / "data/gbif/gbif-backbone.sqlite")
         kingdom = {"Plants": "Plantae", "Fungi": "Fungi"}
         self.truths = [self.tx.match(r["name"], kingdom=kingdom.get(r["group"], "Animalia"), enrich=False) for r in self.rows]
-        self.tops = {m: json.loads((OUT / f"top-{m}.json").read_text()) for m in ("2", "2.5")}
+        self.tops = {m: json.loads((OUT / f"top-{m}.json").read_text()) for m in ("2", "2.5", "2.5-half") if (OUT / f"top-{m}.json").exists()}
         self.prep = {mode: [prepared(r, self.boxes, mode) for r in self.rows] for mode in MODES}
         self.analyzer = Analyzer(None, None, self.tx)
 
@@ -207,6 +215,7 @@ class Found:
         self.first = (c[0].accepted_name or c[0].name) if c else None
         self.conf, self.ok = c[0].posterior if c else 0.0, bool(c) and c[0].gbif_key == true
         self.species = a.decision.rank == "species"
+        self.taxon, self.rank = a.decision.gbif_key or a.decision.name, a.decision.rank
         # Everything but the confidence: green badge, no runner-up, group, frame.
         self.sure = should_auto_confirm(a, 0.0, .05, set(classifiers.get("bench").weak_groups))
 
@@ -286,6 +295,7 @@ def report(args) -> None:
                                  ("plain", confirmed(part(get("2.5", t, th)[m], fold == k), .85))):
                 held[m][name].update(n=n, wrong=w)
     t, th, auto = choose(everything)
+    write(OUT / "settings.json", json.dumps({"temperature": t, "species": th, "auto": auto}))
     print(f"\nall photos: temperature {t}, species {th}, auto-confirmation {auto}")
     for m in MODES:
         print(f"\nOWLv2 {m}")
@@ -306,14 +316,38 @@ def report(args) -> None:
                 print(f"    wrong, {label}: {f.group}, {f.truth} -> {f.first} ({f.conf:.3f}) {f.file}")
 
 
+def half(args) -> None:
+    """Text embeddings in half precision against full precision, on every image and every photo."""
+    d = Decisions()
+    full, less = d.tops["2.5"], d.tops["2.5-half"]
+    same = lambda n: sum(full[k]["names"][:n] == less[k]["names"][:n] for k in full)
+    gap = max(abs(np.exp(full[k]["logits"][0] - full[k]["sum"]["1.0"]) - np.exp(less[k]["logits"][0] - less[k]["sum"]["1.0"])) for k in full)
+    print(f"{len(full)} images: same first name {same(1)}, same first five in the same order {same(5)}, largest gap of the first confidence {gap:.1e}")
+    chosen = json.loads((OUT / "settings.json").read_text())
+    for title, t, th, auto in (("settings of 2.5", chosen["temperature"], chosen["species"], chosen["auto"] or .85), ("as BioCLIP 2", 1.0, .5, .85)):
+        for mode in MODES:
+            a, b = d.of("2.5", mode, t, th), d.of("2.5-half", mode, t, th)
+            n = [0, 0, 0, 0]
+            for x, y in zip(a, b):
+                n[0] += [(f.taxon, f.rank) for f in x] == [(f.taxon, f.rank) for f in y]
+                sure = [[(f.taxon, f.sure and f.conf >= auto) for f in p] for p in (x, y)]
+                n[1] += sure[0] == sure[1]
+                n[2], n[3] = n[2] + sum(s for _, s in sure[0]), n[3] + sum(s for _, s in sure[1])
+                if sure[0] != sure[1] or [(f.taxon, f.rank) for f in x] != [(f.taxon, f.rank) for f in y]:
+                    print("    different:", x[0].file if x else y[0].file, [(f.first, f.rank, round(f.conf, 5), f.sure) for f in x], [(f.first, f.rank, round(f.conf, 5), f.sure) for f in y])
+            print(f"{title} (temperature {t}, species {th}, auto-confirmation {auto}), OWLv2 {mode}: {len(a)} photos, same decisions {n[0]}, "
+                  f"same auto-confirmations {n[1]} ({n[2]} in full precision, {n[3]} in half)")
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("step", choices=["detect", "embed", "top", "report"])
+    ap.add_argument("step", choices=["detect", "embed", "top", "report", "half"])
     ap.add_argument("--model", choices=["2", "2.5"], default="2.5")
     ap.add_argument("--names", choices=["shifted", "removed"], default="shifted", help="names added to the 2.5 list (benchmark_models.py)")
+    ap.add_argument("--half", action="store_true", help="top: text embeddings in half precision")
     args = ap.parse_args()
     OUT.mkdir(parents=True, exist_ok=True)
-    {"detect": detect, "embed": embed, "top": top, "report": report}[args.step](args)
+    {"detect": detect, "embed": embed, "top": top, "report": report, "half": half}[args.step](args)
 
 
 if __name__ == "__main__":
