@@ -51,7 +51,8 @@ function leaveViewer() {
 }
 function closeViewer(silent) {
   // Boxes removed before hiding the image: Annotorious would recompute them at size 0 (NaN, Infinity).
-  anno.clearAnnotations();
+  // Not clearAnnotations: it goes through the undo history, which fails on a page just loaded and would stop the closing here.
+  anno.setAnnotations([], true);
   V.open = false; $('#viewer').classList.remove('on'); document.body.style.overflow = '';
   stopFactAudio(true);
   $('#vdone').hidden = true;

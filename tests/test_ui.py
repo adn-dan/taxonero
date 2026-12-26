@@ -965,6 +965,29 @@ def test_viewer_is_in_the_address(page):
     assert not page.errors, page.errors
 
 
+def test_viewer_closes_just_after_the_page_is_loaded(page):
+    """During the first 250 ms of a page, Annotorious merges a change into an undo history still empty, and fails: the
+    viewer stayed open. The clock of the page is held there."""
+    page.add_init_script("performance.now = () => 200;")
+    page.goto(page.url.split("#")[0] + "#photos?filter=all")
+    page.reload()                                        # the script above only runs on a new document
+    page.wait_for_selector("#pgrid .tile")
+    first, second = page.evaluate("P.assets.map((a, i) => a.kind !== 'VIDEO' && a.detections.length ? i : -1).filter(i => i >= 0).slice(0, 2)")
+    boxes = "[...document.querySelectorAll('.a9s-annotation')].length"
+    drawn = f"$('#photo').complete && $('#photo').naturalWidth && {boxes} === cur().detections.length"
+    page.evaluate(f"openViewer(P.assets, {first})")
+    page.wait_for_function(drawn)
+    page.wait_for_function("location.hash.includes('photo=')")
+    page.go_back()
+    page.wait_for_selector("#viewer:not(.on)", state="attached")
+    assert not page.evaluate("V.open")
+    assert page.evaluate(boxes) == 0 and page.evaluate("anno.getAnnotations().length") == 0
+    page.evaluate(f"openViewer(P.assets, {second})")
+    page.wait_for_function(drawn)
+    assert page.evaluate("anno.getAnnotations().map(a => a.id).sort().join() === cur().detections.map(d => String(d.id)).sort().join()")
+    assert not page.errors, page.errors
+
+
 def test_filter_and_scroll_restored_on_return(browser, base_url):
     ctx = browser.new_context(viewport={"width": 1440, "height": 500}, locale="fr-FR", bypass_csp=True)
     pg = ctx.new_page()
