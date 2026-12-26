@@ -13,6 +13,7 @@ HF_HOME must point to a folder with OWLv2. Results in data/dev/bioclip25/app-tun
 """
 
 import argparse
+import copy
 import json
 import pickle
 import time
@@ -195,6 +196,8 @@ class Decisions:
             for r, true, p in zip(self.rows, self.truths, self.prep[mode]):
                 if not true or true.rank != "species":
                     continue
+                # Copied: a decision changes the boxes (kingdom of a false animal), and the next settings would start from them.
+                p = copy.deepcopy({k: v for k, v in p.items() if k not in ("image", "crops")})
                 done = self.analyzer._decide(p | {"classifier": "bench"}, [self.candidates(model, key(r, b), t) for b in p["boxes"]],
                                              self.candidates(model, key(r, None), t) if p["context"] else None)
                 out.append([Found(r, a, true.gbif_key) for a in done])
@@ -276,8 +279,12 @@ def report(args) -> None:
         limit = rate(*add(proposed, ref, keep))
         good = [(n - w, -th) for th in THRESHOLDS for n, w in [add(proposed, get("2.5", t, th), keep)] if rate(n, w) <= limit]
         th = -max(good)[1] if good else max(THRESHOLDS)
-        limit = rate(*add(confirmed, ref, keep, .85))
-        auto = next((a for a in AUTO if a >= th for n, w in [add(confirmed, get("2.5", t, th), keep, a)] if n and rate(n, w) <= limit), None)
+        # Strictest threshold that confirms as many right species as BioCLIP 2 does, never with a higher error rate: the
+        # lowest one allowed would only add errors, "no runner-up above 5 %" being what sorts below 0.9.
+        right, wrong = (lambda n, w: (n - w, rate(n, w)))(*add(confirmed, ref, keep, .85))
+        tried = [(a, *add(confirmed, get("2.5", t, th), keep, a)) for a in AUTO if a >= th]
+        allowed = [(a, n - w) for a, n, w in tried if n and rate(n, w) <= wrong]
+        auto = max((a for a, ok in allowed if ok >= right), default=min((a for a, _ in allowed), default=None))
         return t, th, auto
 
     everything = np.ones(len(names), bool)
