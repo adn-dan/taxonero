@@ -208,6 +208,9 @@ def install(home: Path, variant: str, wheel: Path, ui) -> None:
                 time.sleep(pause)
 
     ui.step(1, STEPS, tr("python", v=PYTHON))
+    # Update: "uv venv --clear" succeeds offline, its Python being there. It would erase the version in place for nothing.
+    if (home / "installed.json").exists() and not online():
+        raise Offline(tr("offline_update"))
     run("venv", "--clear", "--python", PYTHON, str(venv))
     py = str(venv / ("Scripts/python.exe" if sys.platform == "win32" else "bin/python"))
     index, packages = TORCH[variant]

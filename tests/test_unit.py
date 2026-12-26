@@ -3224,6 +3224,35 @@ def test_installer_without_a_connection(tmp_path, monkeypatch, capsys, fr):
         b.install(tmp_path, "cu130", tmp_path / "x.whl", ui)
 
 
+def test_update_without_a_connection_keeps_the_installed_version(tmp_path, monkeypatch):
+    """Offline, "uv venv --clear" succeeds when its Python is already there: the version in place would be erased, and
+    nothing could be installed instead. Checked before touching it; Try again then does the update."""
+    b = _bootstrap()
+    old = tmp_path / "venv" / "bin" / "python"
+    old.parent.mkdir(parents=True)
+    old.write_text("0.6.0")
+    (tmp_path / "installed.json").write_text('{"wheel": "taxonero-0.6.0"}')
+    connected, calls = [False], []
+    monkeypatch.setattr(b, "online", lambda: connected[0])
+    monkeypatch.setattr(b.time, "sleep", lambda s: None)
+
+    def stream(cmd, env, ui):   # like uv: the environment is made again without a connection, the packages need one
+        calls.append(cmd[1])
+        if cmd[1] == "venv":
+            old.write_text("empty")
+        elif not connected[0]:
+            raise b.subprocess.CalledProcessError(2, cmd[0])
+    monkeypatch.setattr(b, "stream", stream)
+    update = lambda: b.install(tmp_path, "cpu", tmp_path / "x.whl", b.ConsoleUI())
+    for _ in range(2):   # Try again while still offline: same answer
+        with pytest.raises(b.Offline):
+            update()
+        assert old.read_text() == "0.6.0" and not calls
+    connected[0] = True
+    update()
+    assert calls == ["venv", "pip", "pip"]
+
+
 def test_installer_tells_offline_from_a_server_that_refuses(monkeypatch):
     import ssl
     import urllib.error
