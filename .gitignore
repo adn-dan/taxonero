@@ -9,6 +9,7 @@ dev/photos/
 dev/photos_domestic/
 dev/photos_annotated/
 dev/photos_recent/
+dev/photos_removed/
 data/
 *.sqlite
 .pytest_cache/

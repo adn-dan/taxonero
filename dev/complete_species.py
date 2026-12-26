@@ -9,6 +9,7 @@ https://github.com/Imageomics/TreeOfLife-toolbox/blob/main/processing/scripts/ma
     python dev/complete_species.py catalog    # names and number of images of the authors' catalog (needs polars)
     python dev/complete_species.py missing    # which names are missing, and why
     python dev/complete_species.py complete   # writes the embeddings of the missing names (can be interrupted)
+    python dev/complete_species.py export --out data/models    # the two files the application reads (species_model.py)
 
 Files in data/dev/bioclip25 (ignored by git), at the pinned revisions below.
 """
@@ -179,6 +180,16 @@ def missing(args=None) -> list[tuple[tuple[str, ...], str, int]]:
     return rows
 
 
+def accepted(rows: list[tuple]) -> list[tuple]:
+    """Those of missing() that GBIF accepts as species in their kingdom (local taxonomy of the application): neither
+    synonyms, nor doubtful or unknown names."""
+    from taxonero.backbone import KINGDOMS as GBIF
+    from taxonero.backbone import Backbone
+    db = Backbone(DIR.parent.parent / "gbif/gbif-backbone.sqlite").db
+    sql = "SELECT 1 FROM taxon WHERE name = ? COLLATE NOCASE AND kingdom = ? AND status = 'ACCEPTED' AND rank = 'SPECIES'"
+    return [r for r in rows if db.execute(sql, (" ".join(r[0][5:]), GBIF.get(r[0][0], r[0][0]))).fetchone()]
+
+
 def complete(args) -> None:
     """Same two files as the authors (JSON of the names, embeddings in columns), plus the images of each name."""
     rows, out = missing(), DIR / "txt_emb_complement.npy"
@@ -204,14 +215,37 @@ def complete(args) -> None:
     print(f"{len(rows)} names, {out.stat().st_size / 1e6:.0f} MB, {time.time() - t0:.0f} s")
 
 
+def export(args) -> None:
+    """Complement of the published list, as the application reads it: names, entries of the published list to hide, and
+    embeddings in columns. The names shifted in the catalog; --removed: also those the authors removed, when GBIF
+    accepts them."""
+    rows, listed = missing(), names("txt_emb_bioclip-2.5-vith14.json")
+    keep = {r[0] for r in rows if r[2]} | ({r[0] for r in accepted([r for r in rows if not r[2]])} if args.removed else set())
+    done = names("txt_emb_complement.json")
+    if [x for x, _ in done] != [r[0] for r in rows]:
+        raise SystemExit("complement made for another list: run complete again")
+    used = [i for i, (x, _) in enumerate(done) if x in keep]
+    args.out.mkdir(parents=True, exist_ok=True)
+    base = args.out / "bioclip-2.5-huge-species"
+    np.save(base.with_name(base.name + ".npy"), np.ascontiguousarray(np.load(DIR / "txt_emb_complement.npy", mmap_mode="r")[:, used]))
+    base.with_name(base.name + ".json").write_text(json.dumps(
+        {"model": "bioclip-2.5-huge", "revision": MODEL[1], "list": TEXTS[1],
+         "source": "names of the BioCLIP 2 list of TreeOfLife-200M (CC0), embeddings computed with the text part of BioCLIP 2.5 Huge (MIT)",
+         "hidden": [i for i, (x, _) in enumerate(listed) if shifted(x)], "names": [[list(done[i][0]), done[i][1]] for i in used]},
+        ensure_ascii=False))
+    print(f"{len(used)} names, {sum(shifted(x) for x, _ in listed)} hidden, in {args.out}")
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("step", choices=["check", "catalog", "missing", "complete"])
+    ap.add_argument("step", choices=["check", "catalog", "missing", "complete", "export"])
     ap.add_argument("--n", type=int, default=2500)
     ap.add_argument("--seed", type=int, default=1)
     ap.add_argument("--threads", type=int, default=4)
+    ap.add_argument("--out", type=Path, default=DIR / "models")
+    ap.add_argument("--removed", action="store_true")
     args = ap.parse_args()
-    {"check": check, "catalog": catalog, "missing": missing, "complete": complete}[args.step](args)
+    {"check": check, "catalog": catalog, "missing": missing, "complete": complete, "export": export}[args.step](args)
 
 
 if __name__ == "__main__":
