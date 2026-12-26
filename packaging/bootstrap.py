@@ -134,7 +134,7 @@ TEXT = {   # installation window: French or English depending on the system
     "python": ("Python {v}", "Python {v}"),
     "torch": ("PyTorch ({variant}), plusieurs centaines de Mo", "PyTorch ({variant}), several hundred MB"),
     "app": ("Taxonero et ses bibliothèques", "Taxonero and its libraries"),
-    "models": ("Modèles d'IA, environ 5 Go (une seule fois)", "AI models, about 5 GB (only once)"),
+    "models": ("Modèles d'IA, environ 5 Go la première fois", "AI models, about 5 GB the first time"),
     "models_later": ("Modèles non téléchargés : ils le seront au premier usage.",
                      "Models not downloaded: they will be at first use."),
     "retry": ("Échec ({what}), nouvel essai dans {s} s…", "Failed ({what}), new attempt in {s} s…"),

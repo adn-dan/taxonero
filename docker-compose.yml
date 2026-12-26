@@ -19,7 +19,7 @@ services:
     # TrueNAS SCALE: apps often run as 568:568; put here the uid owning ./data.
     user: "${PUID:-1000}:${PGID:-1000}"
     volumes:
-      - ./data:/data              # SQLite database, GBIF cache, Hugging Face models (~5 GB)
+      - ./data:/data              # SQLite database, GBIF cache, Hugging Face models (~5 GB, ~12 GB with BioCLIP 2.5 Huge too)
       # - /path/to/my/photos:/photos   # SOURCE=local: photos from a folder instead of Immich
     ports:
       # Dashboard (protected by DASHBOARD_PASSWORD), over HTTP: password in clear text on the network. Outside a trusted

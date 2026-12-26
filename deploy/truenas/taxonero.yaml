@@ -19,7 +19,7 @@ services:
       # IMMICH_URL: http://192.168.1.10:30041
       # IMMICH_API_KEY: ...
     volumes:
-      - /mnt/POOL/apps/taxonero/data:/data   # database, backups, models (~5 GB)
+      - /mnt/POOL/apps/taxonero/data:/data   # database, backups, models (~5 GB, ~12 GB with BioCLIP 2.5 Huge too)
       # - /mnt/POOL/photos:/photos              # SOURCE=local: photos from a folder instead of Immich
     ports:
       - "8765:8765"                  # dashboard
