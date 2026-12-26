@@ -15,7 +15,7 @@ from pathlib import Path
 
 from PIL import Image
 
-from taxonero import store
+from taxonero import classifiers, store
 from taxonero.pipeline import Analyzer, Classifier, Detector, OpenVocabDetector
 from taxonero.taxonomy import Taxonomy
 from taxonero.autoconfirm import should_auto_confirm
@@ -31,13 +31,15 @@ def main() -> None:
     ap.add_argument("--out", default="", help="name of the output CSV (in dev/photos)")
     ap.add_argument("--threshold", type=float, default=0.85)
     ap.add_argument("--groups", default="", help="ex. Plantae,Fungi,Insecta")
+    ap.add_argument("--model", default=classifiers.DEFAULT, choices=list(classifiers.SPECS))
+    ap.add_argument("--data", type=Path, default=Path("data"), help="folder whose models/ holds the additional species list")
     args = ap.parse_args()
 
     tx = Taxonomy(store.connect("data/bench-cache.sqlite"))
     rows = [r for r in csv.DictReader(open(PHOTOS / "truth.csv"))
             if not args.groups or r["group"] in args.groups.split(",")]
     truth = {r["file"]: tx.match(r["name"], enrich=False) for r in rows}
-    an = Analyzer(Detector("models/MDV6-apa-rtdetr-e.onnx"), Classifier(device=args.device), tx,
+    an = Analyzer(Detector("models/MDV6-apa-rtdetr-e.onnx"), Classifier(device=args.device, model=args.model, data_dir=args.data), tx,
                   open_detector=None if args.no_owl else OpenVocabDetector(device=args.device),
                   open_mode=args.owl_mode)
 

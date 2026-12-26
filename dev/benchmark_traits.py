@@ -18,6 +18,11 @@ annotation is about); the same photos are also measured whole, to tell what the 
 
     python dev/benchmark_traits.py
     python dev/benchmark_traits.py --crop --root dev/photos_annotated/large
+
+The models of the application itself (traits.py), with another identification model: accuracy per species, then how often
+an answer is right depending on its score (MIN_ACCURACY, MIN_MARGIN and CALIBRATION come from there):
+
+    python dev/benchmark_traits.py --crop --root dev/photos_annotated/large --app --model bioclip-2.5-huge --data data
 """
 
 import argparse
@@ -95,6 +100,57 @@ def embeddings(rows: list[dict], root: Path, boxes: dict[str, list] | None = Non
     return known, text
 
 
+def app_embeddings(rows: list[dict], root: Path, boxes: dict[str, list] | None, model: str, data: Path) -> dict:
+    """Embeddings as the application makes them, of the crop when there are boxes; kept in embeddings-<model>.npz."""
+    from PIL import Image
+    from taxonero.pipeline import Box, Classifier, crop
+    cache = root / f"embeddings-{model}.npz"
+    known = dict(np.load(cache)) if cache.exists() else {}
+    suffix = CROP if boxes else ""
+    todo = [f for f in dict.fromkeys(r["file"] for r in rows) if f + suffix not in known]
+    clf = Classifier(model=model, data_dir=data) if todo else None
+    for i in range(0, len(todo), 8):
+        ims = [Image.open(root / f).convert("RGB") for f in todo[i:i + 8]]
+        ims = [crop(im, Box(*boxes[f][0], 1.0, "animal")) for im, f in zip(ims, todo[i:i + 8])] if boxes else ims
+        known.update(zip((f + suffix for f in todo[i:i + 8]), clf.embed(ims)))
+        if i % 200 == 192 or i + 8 >= len(todo):
+            np.savez(cache.with_suffix(".part.npz"), **known)
+            cache.with_suffix(".part.npz").replace(cache)
+            print(f"  images {min(i + 8, len(todo))}/{len(todo)}", flush=True)
+    return {f: known[f + suffix] for f in dict.fromkeys(r["file"] for r in rows)}
+
+
+def app_report(rows: list[dict], emb: dict) -> None:
+    from taxonero import traits
+    told = []   # (score of the best label, right), photos left out of the learning, species whose model is usable
+    for task, sp in sorted({(r["task"], r["species"]) for r in rows}):
+        mine = [r for r in rows if (r["task"], r["species"]) == (task, sp)]
+        labels = sorted({r["label"] for r in mine})
+        labels = [lab for lab in labels if sum(r["label"] == lab for r in mine) >= traits.MIN_PER_VALUE]
+        mine = [r for r in mine if r["label"] in labels]
+        if len(labels) < 2:
+            continue
+        X, y = np.stack([emb[r["file"]] for r in mine]), np.array([labels.index(r["label"]) for r in mine])
+        order, best, ok = np.random.default_rng(0).permutation(len(y)), np.zeros(len(y)), np.zeros(len(y), bool)
+        for f in range(10):
+            test = order[f::10]
+            train = np.setdiff1d(order, test)
+            s = traits.scores(traits.fit(X[train], y[train], len(labels)), X[test])
+            best[test], ok[test] = s.max(1), s.argmax(1) == y[test]
+        usable = ok.mean() >= traits.MIN_ACCURACY
+        given = best >= traits.MIN_MARGIN
+        print(f"{task:6} {sp:26} {len(y):4d} photos  accuracy {ok.mean():6.1%}  {'usable' if usable else 'not used'}   "
+              f"answers given {given.sum():3d}, wrong {(given & ~ok).sum()}")
+        if usable:
+            told += list(zip(best, ok))
+    best, ok = np.array([m for m, _ in told]), np.array([o for _, o in told])
+    print(f"usable species: {len(ok)} photos, right {ok.mean():.1%}; answers given {(best >= traits.MIN_MARGIN).sum()}, wrong {((best >= traits.MIN_MARGIN) & ~ok).sum()}")
+    for low, high in ((-1, .25), (.25, .5), (.5, .75), (.75, 1), (1, 9)):
+        k = (best >= low) & (best < high)
+        if k.any():
+            print(f"  score {low} to {high}: {k.sum():4d} photos, right {ok[k].mean():6.1%}, announced {np.mean([traits.confidence(m) for m in best[k]]):6.1%}")
+
+
 def ridge(X: np.ndarray, y: np.ndarray, classes: int, lam: float = 0.1, folds: int = 10) -> float:
     """Cross-validated accuracy of a ridge classifier on normalised embeddings (dual form: few photos, many dimensions)."""
     X = X / np.linalg.norm(X, axis=1, keepdims=True)
@@ -113,6 +169,9 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--root", type=Path, default=ROOT)
     ap.add_argument("--crop", action="store_true", help="measure on the frame of the detected animal")
+    ap.add_argument("--app", action="store_true", help="models of the application (traits.py) only")
+    ap.add_argument("--model", default="bioclip-2", help="identification model, with --app")
+    ap.add_argument("--data", type=Path, default=Path("data"), help="folder whose models/ holds the additional species list")
     args = ap.parse_args()
     rows = list(csv.DictReader(open(args.root / "truth.csv")))
     # A photo annotated twice for the same species and task (rare) is ambiguous: left out.
@@ -120,6 +179,10 @@ def main() -> None:
     for r in rows:
         seen[(r["task"], r["species"], r["file"])].add(r["label"])
     rows = [r for r in rows if len(seen[(r["task"], r["species"], r["file"])]) == 1]
+    if args.app:
+        boxes = animal_boxes(rows, args.root) if args.crop else None
+        rows = [r for r in rows if not boxes or len(boxes[r["file"]]) == 1]
+        return app_report(rows, app_embeddings(rows, args.root, boxes, args.model, args.data))
     if not args.crop:
         emb, text = embeddings(rows, args.root)
         return report(rows, emb, text, "whole photos")

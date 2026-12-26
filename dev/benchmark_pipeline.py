@@ -18,7 +18,7 @@ from pathlib import Path
 
 from PIL import Image, ImageOps
 
-from taxonero import store
+from taxonero import classifiers, store
 from taxonero.pipeline import Box, Classifier, Detector, crop, decide, rerank
 from taxonero.taxonomy import Taxonomy
 
@@ -39,6 +39,8 @@ def main() -> None:
     ap.add_argument("--device", default="cpu")
     ap.add_argument("--detector", default="models/MDV6-apa-rtdetr-e.onnx")
     ap.add_argument("--db", default="data/bench-cache.sqlite")
+    ap.add_argument("--model", default=classifiers.DEFAULT, choices=list(classifiers.SPECS))
+    ap.add_argument("--data", type=Path, default=Path("data"), help="folder whose models/ holds the additional species list")
     args = ap.parse_args()
 
     db = store.connect(args.db)
@@ -46,7 +48,7 @@ def main() -> None:
     truth_rows = list(csv.DictReader(open(PHOTOS / "truth.csv")))
     truths = {r["file"]: tx.match(r["name"], enrich=False) for r in truth_rows}
 
-    cache = PHOTOS / "bench_classif.pkl"
+    cache = PHOTOS / f"bench_classif-{args.model}.pkl"   # one per model: never read back for the other
     if cache.exists():
         full_c, crop_c, boxes_info = pickle.loads(cache.read_bytes())
         print("classifications read back from the cache")
@@ -58,7 +60,7 @@ def main() -> None:
 
 def classify_all(args, truth_rows):
     det = Detector(args.detector)
-    clf = Classifier(device=args.device, k=20)
+    clf = Classifier(device=args.device, k=20, model=args.model, data_dir=args.data)
 
     images, crops, boxes_info = [], [], []
     t0 = time.time()
