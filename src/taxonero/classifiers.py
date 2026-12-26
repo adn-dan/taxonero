@@ -47,7 +47,8 @@ class Spec:
     config: File | None
     dim: int                       # size of the embeddings
     species: int                   # names in the published list
-    # Names missing from the published list, in DATA_DIR/models/<complement>.json and .npy (see species_model.py).
+    # Names missing from the published list (for 2.5: 52,362 shifted ones and 18,510 left out by its authors that GBIF
+    # accepts as species), in DATA_DIR/models/<complement>.json and .npy (see species_model.py).
     complement: str | None = None
     complement_species: int = 0
     slowdown: float = 1.0          # time per image compared with BioCLIP 2 (measured on a CPU)
@@ -92,7 +93,7 @@ SPECS = {s.id: s for s in (
          embeddings=File(_TOL, "embeddings/txt_emb_bioclip-2.5-vith14.npy", 3_255_820_416, "dataset", _HUGE_TEXTS),
          names=File(_TOL, "embeddings/txt_emb_bioclip-2.5-vith14.json", 84_142_188, "dataset", _HUGE_TEXTS),
          config=File(_HUGE, "open_clip_config.json", 560, None, _HUGE_REV),
-         dim=1024, species=794_878, complement="bioclip-2.5-huge-species", complement_species=52_362, slowdown=2.0, gpu_batch=0.5),
+         dim=1024, species=794_878, complement="bioclip-2.5-huge-species", complement_species=70_872, slowdown=2.0, gpu_batch=0.5),
 )}
 
 

@@ -343,7 +343,7 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("step", choices=["detect", "embed", "top", "report", "half"])
     ap.add_argument("--model", choices=["2", "2.5"], default="2.5")
-    ap.add_argument("--names", choices=["shifted", "removed"], default="shifted", help="names added to the 2.5 list (benchmark_models.py)")
+    ap.add_argument("--names", choices=["shifted", "removed"], default="removed", help="names added to the 2.5 list (benchmark_models.py)")
     ap.add_argument("--half", action="store_true", help="top: text embeddings in half precision")
     args = ap.parse_args()
     OUT.mkdir(parents=True, exist_ok=True)
