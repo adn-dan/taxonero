@@ -159,6 +159,11 @@ function toast(msg) {
   let t = $('#toast'); if (!t) { t = document.createElement('div'); t.id = 'toast'; document.body.appendChild(t); }
   t.innerHTML = msg; t.classList.add('on'); clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove('on'), 6000);
 }
+/* Duration in minutes, as "N min" or "N h N min". */
+function fmtMinutes(min) {
+  const unit = (x, u) => new Intl.NumberFormat(LANG, { style: 'unit', unit: u, unitDisplay: 'short' }).format(x);
+  return min < 60 ? unit(Math.max(1, Math.round(min)), 'minute') : `${unit(Math.floor(min / 60), 'hour')} ${unit(Math.round(min % 60), 'minute')}`;
+}
 /* Current step; with a known total (analysis, tag writing, folder scan): bar and remaining time (measured on
    what is already done); otherwise a counter (photos received from Immich). Tag writing counts in units (read,
    tags, description: st.scale per photo) and shows photos. */
@@ -174,9 +179,7 @@ function syncProgress(st) {
   const eta = (start, d, n) => {
     if (d <= 3 || !start) return '';
     const left = (Date.now() / 1000 - start) / (d - 1) * (n - d + 1) / 60;
-    const unit = (x, u) => new Intl.NumberFormat(LANG, { style: 'unit', unit: u, unitDisplay: 'short' }).format(x);
-    return t('sync.eta', { time: left < 60 ? unit(Math.max(1, Math.round(left)), 'minute')
-      : `${unit(Math.floor(left / 60), 'hour')} ${unit(Math.round(left % 60), 'minute')}` });
+    return t('sync.eta', { time: fmtMinutes(left) });
   };
   // Analysis in two phases running at the same time: one bar for the AI part (GPU), one for the geographic check
   // (GBIF), each with its remaining time; a finished or waiting phase is greyed.
@@ -193,7 +196,7 @@ function syncProgress(st) {
     if (st.current) h += `<span class="syncfile" title="${esc(st.current)}">${esc(st.current)}</span>`;
     return h;
   }
-  h += `${esc(step ? tOr(`step.${step}`, step) : '')}${count}`;
+  h += `${esc(step ? tOr(`step.${step}`, step, { gb: STATE.status?.models_gb }) : '')}${count}`;
   if (!st.total) return h;
   h += `<div class="syncbar"><i style="width:${(100 * Math.max(done - 1, 0) / st.total).toFixed(1)}%"></i></div>`;
   if (st.current) h += `<span class="syncfile" title="${esc(st.current)}">${esc(st.current)}</span>`;

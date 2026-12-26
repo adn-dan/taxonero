@@ -1,6 +1,7 @@
 """Work loop: Immich asset scan, analysis, calibrated auto-confirmation, synchronisation.
 Auto-confirmation rules: autoconfirm.py; detections already in the database awaiting review: curation.py."""
 
+import errno
 import hashlib
 import io
 import json
@@ -80,6 +81,11 @@ def models_on_disk(s: Settings) -> bool:
     if s.open_detector and not isinstance(try_to_load_from_cache(s.open_detector_model, "model.safetensors"), str):
         return False
     return classifiers.on_disk(classifiers.get(s.classifier_model), s.data_dir)
+
+
+def models_gb(s: Settings) -> int:
+    """Size of the first download (GB): identification model chosen, OWLv2 and MegaDetector (0.7 GB together)."""
+    return round(classifiers.get(s.classifier_model).download_gb + .7)
 
 
 def fetch_models(s: Settings) -> None:
@@ -194,6 +200,7 @@ class Worker(BackupPart, SourcesPart, ScanPart, AnalysisPart, UprightPart):
         self._model_defaults()
         # Change of identification model asked for in the dashboard (change_classifier): downloading, loading, error, or idle.
         self.switch: dict = {"state": "idle"}
+        self._settings_lock = threading.Lock()
         # Immich connection: environment first, otherwise the one saved from the dashboard.
         self.env_immich = {"url": bool(s.immich_url), "key": bool(s.immich_api_key)}
         saved = json.loads(store.get_state(self.db, "immich") or "{}")
@@ -372,10 +379,72 @@ class Worker(BackupPart, SourcesPart, ScanPart, AnalysisPart, UprightPart):
             if k not in saved:
                 setattr(self.s, k, self.env_defaults[k])
 
+    def save_settings(self, changes: dict, reset: list[str] = ()) -> None:
+        """Settings kept in the database, read and written in one go: the page and the change of model (its own thread)
+        can save at the same moment, neither loses what the other wrote."""
+        with self._settings_lock:
+            saved = json.loads(store.get_state(self.db, "settings") or "{}") | changes
+            store.set_state(self.db, "settings", json.dumps({k: v for k, v in saved.items() if k not in reset}))
+
     def _use_classifier(self, model_id: str) -> None:
         self.s.classifier_model = model_id
         self._model_defaults()
         self._speed, self._last_done, self._blocked_at = [], 0.0, -1e9   # speed and reliability of the other model
+
+    def change_classifier(self, model_id: str) -> None:
+        """Change of identification model, in the background. The model in use goes on working during the download, and
+        stays if anything fails: files, disk, memory. The photos already analysed do not move (see requeue)."""
+        if model_id not in classifiers.SPECS:
+            raise ValueError(f"classifier_model: {' | '.join(classifiers.SPECS)}")
+        if self.switch["state"] in ("downloading", "loading"):
+            raise Busy("a change of model is already running")
+        if model_id == self.s.classifier_model:
+            self.save_settings({"classifier_model": model_id})   # already in use after a fallback: now a choice
+            self.switch = {"state": "idle"}
+            return
+        self.switch = {"state": "downloading", "model": model_id, "done": 0, "total": 0}
+        threading.Thread(target=self._change_classifier, args=(model_id,), daemon=True, name="classifier").start()
+
+    def _change_classifier(self, model_id: str) -> None:
+        spec, before = classifiers.get(model_id), self.s.classifier_model
+        loading = False
+        try:
+            classifiers.download(spec, self.s.data_dir, lambda done, total: self.switch.update(done=done, total=total))
+            loading = True
+            with self._idle():
+                self.switch = {"state": "loading", "model": model_id}
+                outside = self._analyzer is not None and self._device is None   # analyser provided (tests): nothing to load
+                self.unload_models()
+                self._use_classifier(model_id)
+                try:
+                    if not outside:
+                        self.analyzer   # loaded now: a model that does not fit in memory is refused here, not in the middle of a cycle
+                    # AI results of the other model still waiting for the geographic check: made again.
+                    self.db.execute("DELETE FROM inferred")
+                    self.save_settings({"classifier_model": model_id})
+                except BaseException:
+                    self.db.rollback()
+                    self.unload_models()
+                    self._use_classifier(before)
+                    raise
+            self._end_of_queue()
+            self.switch = {"state": "idle"}
+            log.info("identification model: %s", spec.name)
+        except Exception as e:
+            code = (e.code if isinstance(e, classifiers.ModelFiles) else "busy" if isinstance(e, Busy)
+                    else "memory" if isinstance(e, (hardware.GpuFull, MemoryError)) or hardware.out_of_memory(e)
+                    else "disk" if getattr(e, "errno", None) == errno.ENOSPC
+                    else "network" if not loading or is_transient(e) else "other")
+            self.switch = {"state": "error", "model": model_id, "code": code, "error": str(e)[:300]}
+            log.error("change to %s failed, %s kept: %s", spec.name, classifiers.get(before).name, e, exc_info=code in ("other", "network"))
+
+    def classifiers_info(self) -> list[dict]:
+        """Models offered (Settings page)."""
+        return [{"id": x.id, "name": x.name, "architecture": x.architecture, "repo": x.repo,
+                 "species": x.species + x.complement_species, "download_gb": x.download_gb,
+                 "on_disk": classifiers.on_disk(x, self.s.data_dir), "slowdown": x.slowdown, "ram_gb": x.ram_gb, "gpu_gb": x.gpu_gb,
+                 "ok": x.accuracy[0], "n": x.accuracy[1], "traits": x.traits, "active": x.id == self.s.classifier_model}
+                for x in classifiers.SPECS.values()]
 
     def unload_idle(self) -> bool:
         """Models unused for models_idle_minutes: removed from GPU memory, reloaded on the next request.
@@ -558,6 +627,8 @@ class Worker(BackupPart, SourcesPart, ScanPart, AnalysisPart, UprightPart):
             "open_mode": hardware.open_mode(self.s.open_detector_mode, hw["device"]),
             "original": self._original_ok.get(""),
             "analyzer_id": classifiers.get(self.s.classifier_model).analyzer_id,
+            "classifiers": self.classifiers_info(), "switch": dict(self.switch),
+            "memory_limit_gb": hardware.memory_limit_gb(),
             "taxonomy": {**self.backbone_state, "local": self.tx.local is not None},
             # Where the time goes: ms per photo for each stage (stages overlap, see analyze()).
             "stages": {k: round(sec / n * 1000) for k, (sec, n) in {**self._stages_kept, **getattr(self._analyzer, "timings", {}), **self._timings}.items() if n},

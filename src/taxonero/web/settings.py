@@ -14,7 +14,7 @@ from ..immich.client import probe
 from ..immich.contract import OPTIONAL_PERMISSIONS, REQUIRED_PERMISSIONS
 from ..sources import available, default_path, kind, source_path
 from ..sync import Syncer
-from ..worker import Busy
+from ..worker import Busy, requeue
 from .context import fail
 
 
@@ -243,6 +243,14 @@ def register(app, c) -> None:
                                       "AND missing_at IS NULL", (info["analyzer_id"],)).fetchone()[0]
         return info
 
+    @app.post("/api/models/reanalyze", dependencies=[Depends(auth)])
+    def reanalyze_outdated():
+        """Photos analysed with another model or version put back in the queue (taxonero reanalyze outdated): it is in the
+        database, so an interrupted analysis goes on at the next start. Reviewed and drawn detections do not move."""
+        n = requeue(db, "outdated", s.classifier_model)
+        w.start_manual()
+        return {"requeued": n}
+
     @app.put("/api/settings", dependencies=[Depends(auth)])
     def put_settings(values: dict):
         """Save settings (null = back to the default / environment value)."""
@@ -253,13 +261,17 @@ def register(app, c) -> None:
                 raise ValueError("unknown setting")
         except ValueError as e:
             fail(422, "invalid_value", str(e))
+        # Identification model: downloaded and loaded first, in the background; saved only once it works.
+        chosen = w.env_defaults["classifier_model"] if "classifier_model" in reset else changes.pop("classifier_model", None)
+        reset = [k for k in reset if k != "classifier_model"]
+        if chosen:
+            try:
+                w.change_classifier(chosen)
+            except Busy as e:
+                fail(409, "model_change_running", str(e))
         before = (s.exclude_extinct, s.hide_absent)
-        saved = json.loads(store.get_state(db, "settings") or "{}")
-        saved.update(changes)
-        for k in reset:
-            saved.pop(k, None)
-            changes[k] = w.env_defaults[k]
-        store.set_state(db, "settings", json.dumps(saved))
+        w.save_settings(changes, reset)
+        changes |= {k: w.env_defaults[k] for k in reset}
         for k, v in changes.items():
             setattr(s, k, v)
         if (s.exclude_extinct, s.hide_absent) != before:

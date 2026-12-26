@@ -1824,6 +1824,76 @@ def test_far_tiles_leave_the_page(page):
     real = page.evaluate("() => { fillGaps($$('#pgrid .tgap')); return $('#pgrid').offsetHeight; }")
     assert abs(low - real) < 0.03 * real, (low, real)
     assert not page.errors, page.errors
+
+
+HUGE = "bioclip-2.5-huge"
+
+
+def test_choice_of_the_identification_model(page):
+    """Settings > AI models: both models with what they cost; a change asks first, with the warnings of a computer without a
+    GPU, shows the download, then the model in use; the photos of the other one are offered for a new analysis. In two
+    languages, on a computer and on a phone."""
+    from taxonero import classifiers
+    state = {"switch": {"state": "idle"}, "active": "bioclip-2", "outdated": 0, "on_disk": False}
+    asked, sent = [], []
+
+    def models(route):
+        m = route.fetch().json()
+        for c in m["classifiers"]:
+            c["active"] = c["id"] == state["active"]
+            c["on_disk"] = c["id"] == "bioclip-2" or state["on_disk"]
+            if c["id"] == HUGE:
+                c.update(ram_gb=6.5, slowdown=1.5, ok=440, n=569)
+        m.update(switch=state["switch"], outdated=state["outdated"], memory_limit_gb=4.0, speed={"median_s": 6.0})
+        m["hardware"]["device"] = "cpu"
+        route.fulfill(json=m)
+
+    def settings(route):
+        if route.request.method == "PUT" and "classifier_model" in route.request.post_data:
+            sent.append(route.request.post_data_json)
+            state["switch"] = {"state": "downloading", "model": HUGE, "done": 2e9, "total": 7.3e9}
+            return route.fulfill(json=page.evaluate("SETS"))
+        route.continue_()
+    page.route("**/api/models", models)
+    page.route("**/api/settings", settings)
+    page.route("**/api/models/reanalyze", lambda r: (sent.append("reanalyze"), r.fulfill(json={"requeued": 120})))
+    page.on("dialog", lambda d: (asked.append(d.message), d.accept()))
+    _settings(page)
+    page.click("#settab-models")
+    card = page.locator("#classifiercard")
+    assert card.locator("[data-active=bioclip-2]").is_visible() and card.locator("[data-classifier]").count() == 1
+    text = card.inner_text()
+    assert "77" in text and "6,5" in text and f"{classifiers.get(HUGE).download_gb:.1f}".replace(".", ",") in text
+    _no_overflow(page)
+    page.click(f"[data-classifier='{HUGE}']")
+    page.wait_for_selector("#classifiercard .syncbar")
+    assert sent == [{"classifier_model": HUGE}] and asked[0].count("⚠️") == 2   # slower without a GPU, not enough memory
+    assert card.locator("[data-classifier]").is_disabled()
+    _no_overflow(page)
+    # Refused by the disk: the other model stays, and the page says why.
+    state["switch"] = {"state": "error", "model": HUGE, "code": "disk", "error": "7.3 GB to download, 1.0 GB free"}
+    page.wait_for_selector("#classifiercard .warnline")
+    assert "1.0 GB free" in card.inner_text() and "models.error" not in card.inner_text()
+    assert card.locator("[data-active=bioclip-2]").is_visible()
+    # Then it works.
+    page.click(f"[data-classifier='{HUGE}']")
+    page.wait_for_selector("#classifiercard .syncbar")
+    state.update(switch={"state": "idle"}, active=HUGE, outdated=120, on_disk=True)
+    page.wait_for_selector(f"[data-active='{HUGE}']")
+    assert "ViT-H/14" in page.inner_text("#settings")
+    page.click("#models-reanalyze")
+    page.wait_for_function("n => $('#toast')?.textContent.includes(n)", arg="120")
+    assert sent[-1] == "reanalyze" and "120" in asked[-1] and "12" in asked[-1]
+    # Longest words of the twelve languages.
+    page.click("#settab-general")
+    page.select_option("#set-lang", "de")
+    page.wait_for_function("$('#classifiercard h2')?.textContent === 'Bestimmungsmodell'", timeout=10000)
+    page.click("#settab-models")
+    assert "in Verwendung" in card.inner_text()
+    _no_overflow(page)
+    assert not page.errors, page.errors
+
+
 def test_synonym_shown_with_its_accepted_name(page):
     page.route("**/api/taxa/search*", lambda r: r.fulfill(json=[{"gbif_key": 6170530, "name": "Trichoglossus haematodus moluccanus", "rank": "subspecies",
                                                                 "common": "", "matched": "Trichoglossus moluccanus"}]))

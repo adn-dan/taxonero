@@ -36,7 +36,7 @@ async function identifyFile(file, place = null) {
     <div class="idframe"><img src="${ID.url}" alt=""></div></section>`;
   // Models not in memory yet (first use since startup): say so, the wait is longer.
   // Not downloaded yet (very first use): several GB, say so as well.
-  api('/api/sync/status').then(st => { if (req === ID.req && !st.models_loaded && $('#idwmsg')) $('#idwmsg').textContent = t(st.models_on_disk ? 'id.loading_models' : 'id.downloading_models'); }).catch(() => {});
+  api('/api/sync/status').then(st => { if (req === ID.req && !st.models_loaded && $('#idwmsg')) $('#idwmsg').textContent = t(st.models_on_disk ? 'id.loading_models' : 'id.downloading_models', { gb: st.models_gb }); }).catch(() => {});
   const t0 = Date.now(), tick = setInterval(() => {
     const el = $('#idwtime'); if (req !== ID.req || !el) return clearInterval(tick);
     el.textContent = new Intl.NumberFormat(LANG, { style: 'unit', unit: 'second', unitDisplay: 'short' }).format(Math.round((Date.now() - t0) / 1000));

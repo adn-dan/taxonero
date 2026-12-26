@@ -5030,6 +5030,8 @@ def test_interface_says_trial_mode_not_dry_run():
     left = [(p.stem, k) for p in root.glob("*.json") for k, v in json.loads(p.read_text(encoding="utf-8")).items()
             if re.search(r"dry[- ]run", v, re.I)]
     assert not left
+
+
 def _huge_files(tmp_path, dim=4, names=None):
     """Small files in the format of BioCLIP 2.5: (spec, names, embeddings, complement)."""
     from dataclasses import replace
@@ -5106,6 +5108,80 @@ def test_scores_of_both_lists_share_one_softmax(tmp_path):
     assert [q for _, q in m.top([None], 9, 8)[0]] == pytest.approx([q for _, q in row], abs=2e-3)
 
 
+def _wait_switch(w):
+    for _ in range(200):
+        if w.switch["state"] in ("idle", "error"):
+            return w.switch
+        time.sleep(.02)
+    raise AssertionError(w.switch)
+
+
+def _loadable(w, monkeypatch, fails=None):
+    """Worker whose models load at once: analysers that only know their identifier."""
+    from types import SimpleNamespace
+    from taxonero import classifiers, hardware
+    loaded = []
+
+    def load(device):
+        loaded.append(w.s.classifier_model)
+        if fails and w.s.classifier_model != "bioclip-2":
+            raise fails
+        return SimpleNamespace(classifier=SimpleNamespace(id=w.s.classifier_model), timings={})
+    monkeypatch.setattr(w, "_load_models", load)
+    monkeypatch.setattr(hardware, "resolve", lambda *a, **k: ("cpu", "cpu_chosen"))
+    monkeypatch.setattr(classifiers, "download", lambda spec, data_dir, progress=None: None)
+    w._analyzer, w._device = None, None
+    assert w.analyzer.classifier.id == "bioclip-2"
+    return loaded
+
+
+def test_change_of_model_and_back_keeps_everything(tmp_path, monkeypatch):
+    """Changing the model analyses nothing again by itself: photos keep their results and become "outdated"; coming back
+    makes them up to date again. Waiting results of the other model are dropped; the choice survives a restart."""
+    from taxonero import classifiers, store
+    from taxonero.worker import Worker, requeue
+    s, w = _local_worker(tmp_path)
+    w.run_once()
+    done = lambda: [tuple(r) for r in w.db.execute("SELECT asset_id, analyzed_at, analyzer FROM asset ORDER BY asset_id")]
+    before = done()
+    assert len(before) == 2 and {a for *_, a in before} == {classifiers.get("bioclip-2").analyzer_id}
+    _loadable(w, monkeypatch)
+    w.db.execute("INSERT INTO inferred VALUES (?, ?, 0)", (before[0][0], b"x"))
+    w.db.commit()
+    with _web(s, w) as web:
+        assert web.get("/api/models").json()["outdated"] == 0
+        assert web.put("/api/settings", json={"classifier_model": "another"}).status_code == 422
+        assert web.put("/api/settings", json={"classifier_model": "bioclip-2.5-huge"}).status_code == 200
+        assert _wait_switch(w) == {"state": "idle"}
+        m = web.get("/api/models").json()
+        assert m["outdated"] == 2 and [c["id"] for c in m["classifiers"] if c["active"]] == ["bioclip-2.5-huge"]
+        assert w.analyzer.classifier.id == "bioclip-2.5-huge" and done() == before
+        assert w.db.execute("SELECT count(*) FROM inferred").fetchone()[0] == 0
+        assert Worker(s.model_copy(update={"classifier_model": "bioclip-2"}), analyzer=object()).s.classifier_model == "bioclip-2.5-huge"
+        web.put("/api/settings", json={"classifier_model": "bioclip-2"})
+        assert _wait_switch(w) == {"state": "idle"} and w.analyzer.classifier.id == "bioclip-2"
+        assert web.get("/api/models").json()["outdated"] == 0
+    assert requeue(w.db, "outdated", "bioclip-2") == 0 and requeue(w.db, "outdated", "bioclip-2.5-huge") == 2
+    assert json.loads(store.get_state(w.db, "settings"))["classifier_model"] == "bioclip-2"
+
+
+@pytest.mark.parametrize("where, error, code", [
+    ("download", OSError(28, "No space left on device"), "disk"), ("download", ConnectionError("down"), "network"),
+    ("load", MemoryError(), "memory"), ("load", RuntimeError("CUDA out of memory"), "memory")])
+def test_model_that_cannot_be_installed_leaves_the_other_in_use(tmp_path, monkeypatch, where, error, code):
+    """Download cut, disk or memory full: back to the model in use, said in Settings, and the analysis goes on."""
+    from taxonero import classifiers, store
+    s, w = _local_worker(tmp_path)
+    _loadable(w, monkeypatch, fails=error if where == "load" else None)
+    if where == "download":
+        monkeypatch.setattr(classifiers, "download", lambda *a, **k: (_ for _ in ()).throw(error))
+    w.change_classifier("bioclip-2.5-huge")
+    got = _wait_switch(w)
+    assert (got["state"], got["code"], got["model"]) == ("error", code, "bioclip-2.5-huge")
+    assert s.classifier_model == "bioclip-2" and w.analyzer.classifier.id == "bioclip-2"
+    assert "classifier_model" not in json.loads(store.get_state(w.db, "settings") or "{}")
+
+
 def test_not_enough_disk_is_said_before_downloading(tmp_path, monkeypatch):
     from collections import namedtuple
     from taxonero import classifiers
@@ -5162,6 +5238,65 @@ def test_0_6_1_trait_models_are_kept_as_those_of_bioclip_2(tmp_path):
         db.close()
 
 
+def test_model_defaults_give_way_to_the_choices_of_the_user(tmp_path, monkeypatch):
+    """Defaults measured for a model apply only to it, and never over a value chosen in the page or the environment."""
+    from dataclasses import replace
+    from taxonero import classifiers
+    huge = replace(classifiers.get("bioclip-2.5-huge"), defaults={"auto_confirm_threshold": .97})
+    monkeypatch.setitem(classifiers.SPECS, huge.id, huge)
+    for i, (given, saved, expected) in enumerate((({}, {}, .97), ({"auto_confirm_threshold": .9}, {}, .9), ({}, {"auto_confirm_threshold": .8}, .8))):
+        (tmp_path / str(i)).mkdir()
+        s, w = _local_worker(tmp_path / str(i), **given)
+        _loadable(w, monkeypatch)
+        base = s.auto_confirm_threshold
+        with _web(s, w) as web:
+            if saved:
+                assert web.put("/api/settings", json=saved).status_code == 200
+            for model, value in ((huge.id, expected), ("bioclip-2", saved.get("auto_confirm_threshold", base))):
+                w.change_classifier(model)
+                assert _wait_switch(w) == {"state": "idle"} and s.auto_confirm_threshold == value
+
+
+def test_interrupted_reanalysis_goes_on_and_leaves_manual_work_alone(tmp_path, monkeypatch):
+    """"Reanalyze" puts the photos of the other model back in the queue, in the database: a restart goes on with the rest.
+    What was confirmed, rejected or drawn by hand stays; what was only proposed is made again."""
+    from taxonero.worker import Worker
+    s, w = _local_worker(tmp_path)
+    w.run_once()
+    ids = [r[0] for r in w.db.execute("SELECT asset_id FROM asset ORDER BY asset_id")]
+    add = "INSERT INTO detection (asset_id, x, y, w, h, source, status, confirmed_by, taxon_key, model_conf, created_at) VALUES (?, ?, 0, .1, .1, ?, ?, ?, 1, .9, 0)"
+    kinds = [("auto", "confirmed", "user"), ("auto", "rejected", "user"), ("manual", "confirmed", "user"), ("manual", "pending", None), ("auto", "pending", None)]
+    for i, k in enumerate(kinds):
+        w.db.execute(add, (ids[0], i / 10, *k))
+    w.db.commit()
+    _loadable(w, monkeypatch)
+    monkeypatch.setattr(w, "start_manual", lambda *a, **k: True)
+    w.change_classifier("bioclip-2.5-huge")
+    assert _wait_switch(w) == {"state": "idle"}
+    left = lambda db: [tuple(r) for r in db.execute("SELECT source, status, confirmed_by FROM detection ORDER BY x")]
+    with _web(s, w) as web:
+        assert left(w.db) == kinds
+        assert web.post("/api/models/reanalyze").json() == {"requeued": 2}
+    w.db.execute("UPDATE asset SET analyzed_at = 1, analyzer = ? WHERE asset_id = ?", (w.models_info()["analyzer_id"], ids[1]))   # one done, then stopped
+    w.db.commit()
+
+    class Nothing:
+        id = "bioclip-2.5-huge"
+        seen = []
+
+        def analyze(self, *a, **k):
+            self.seen.append(1)
+            return []
+    from types import SimpleNamespace
+    an = Nothing()
+    an.classifier = SimpleNamespace(id="bioclip-2.5-huge")
+    again = Worker(s, analyzer=an)
+    again.check()
+    again.run_once()
+    assert len(an.seen) == 1 and left(again.db) == kinds[:4]
+    assert again.db.execute("SELECT count(*) FROM asset WHERE analyzer = ?", (w.models_info()["analyzer_id"],)).fetchone()[0] == 2
+
+
 def test_frame_drawn_again_takes_the_model_in_use(tmp_path):
     """Frame changed on a detection of the other model: the proposal kept for calibration becomes the one of the model in
     use, with its name; a detection of the same model keeps its first proposal."""
@@ -5202,3 +5337,25 @@ def test_desktop_update_downloads_the_chosen_model_only(tmp_path, monkeypatch):
     monkeypatch.setattr(worker, "Classifier", lambda **k: asked.append(k["model"]))
     worker.fetch_models(s)
     assert asked == ["bioclip-2.5-huge"]
+
+
+def test_settings_saved_at_the_same_moment_are_all_kept(tmp_path, monkeypatch):
+    """The change of model saves from its own thread: a setting saved by the page meanwhile does not erase it."""
+    import threading
+    from taxonero import store
+    s, w = _local_worker(tmp_path)
+    real, first = store.get_state, threading.Event()
+
+    def slow(db, key, *a):
+        value = real(db, key, *a)
+        if key == "settings" and not first.is_set():   # first reader: the other one tries to save before it writes
+            first.set()
+            time.sleep(.3)
+        return value
+    monkeypatch.setattr(store, "get_state", slow)
+    a = threading.Thread(target=w.save_settings, args=({"hide_absent": True},))
+    a.start()
+    first.wait()
+    w.save_settings({"classifier_model": "bioclip-2.5-huge"})
+    a.join()
+    assert json.loads(real(w.db, "settings")) == {"hide_absent": True, "classifier_model": "bioclip-2.5-huge"}

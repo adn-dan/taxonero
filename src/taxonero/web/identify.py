@@ -16,7 +16,7 @@ from starlette.concurrency import run_in_threadpool
 from .. import store
 from ..curation import EXCLUDED, cand_json
 from ..pipeline import MAX_SIDE, exif_latlon, open_image
-from ..worker import models_on_disk, requeue
+from ..worker import models_gb, models_on_disk, requeue
 from .context import fail
 
 # Public identification page (Settings > General, /identify): open to anyone, hence bounded. Lighter images than in the
@@ -135,7 +135,7 @@ def register(app, c) -> None:
     def public_info():
         """What the public page needs before sending an image: the size accepted, and whether the models are in memory
         (otherwise the first answer takes longer, and the page says so)."""
-        return {"max_mb": PUBLIC_MAX_BYTES // 2 ** 20, "models_loaded": w.models_loaded, "models_on_disk": models_on_disk(w.s)}
+        return {"max_mb": PUBLIC_MAX_BYTES // 2 ** 20, "models_loaded": w.models_loaded, "models_on_disk": models_on_disk(w.s), "models_gb": models_gb(w.s)}
 
     @app.post("/api/public/identify", dependencies=[Depends(public_open)])
     async def public_identify(request: Request):
@@ -183,4 +183,4 @@ def register(app, c) -> None:
     @app.get("/api/sync/status", dependencies=[Depends(auth)])
     def sync_status():
         return {**w.progress, "analysis_paused": w.analysis_paused, "last_run": json.loads(store.get_state(db, "last_run") or "null"),
-                "models_loaded": w.models_loaded, "models_on_disk": models_on_disk(w.s)}
+                "models_loaded": w.models_loaded, "models_on_disk": models_on_disk(w.s), "models_gb": models_gb(w.s)}

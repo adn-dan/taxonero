@@ -21,7 +21,7 @@ from .. import __version__, hardware, logbuffer, store
 from ..autoconfirm import auto_threshold, calibrate, group_reliability
 from ..config import Settings
 from ..sources import source_path
-from ..worker import MAX_FAILURES, SKIPPED_NOT, Worker, models_on_disk
+from ..worker import MAX_FAILURES, SKIPPED_NOT, Worker, models_gb, models_on_disk
 from . import identify, review, settings, species
 from .context import fail, make_context
 
@@ -231,7 +231,8 @@ def create_app(s: Settings, worker: Worker | None = None, token: str | None = No
             "can_pick": picker is not None,      # desktop: "Browse…" button
             "version": __version__,              # of Taxonero, shown next to the source
             "edition": s.edition,                # server or desktop (some settings exist in one only)
-            "models_on_disk": models_on_disk(s),  # otherwise ~5 GB to download at first use, announced
+            "models_on_disk": models_on_disk(s),  # otherwise models_gb to download at first use, announced
+            "models_gb": models_gb(s),
             "langs": list(s.langs),
             # Names written to the photos (Settings > General); tagged: photos whose tags or description a change rewrites.
             "names": {"lang": s.names_lang, "follow": s.names_follow_ui, "scientific": s.scientific_names,

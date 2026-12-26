@@ -202,7 +202,7 @@ function sourceCard(m) {
   const browse = STATE.status?.can_pick;   // desktop: native dialog, through the server
   const opts = m.options.filter(x => x.available || x.id === m.current);
   return `<section class="card" id="srccard"><h2>${t('src.title')}</h2><div class="sub" style="font-size:13px">${t('src.sub')}</div>
-    ${STATE.status?.models_on_disk === false ? `<div class="sub" style="font-size:13px;margin-top:6px">${t('src.models_note')}</div>` : ''}
+    ${STATE.status?.models_on_disk === false ? `<div class="sub" style="font-size:13px;margin-top:6px">${t('src.models_note', { gb: STATE.status.models_gb })}</div>` : ''}
     <div class="setrow"><div class="lbl"><b>${t('src.kind')}</b>${m.locked ? `<div class="sub">${t('src.locked', { env: '<code>SOURCE</code>' })}</div>` : ''}</div>
       <div class="ctl"><select id="src-kind" class="pill" aria-label="${esc(t('src.kind'))}"${lock}>${opts.map(x => `<option value="${x.id}"${x.id === o.id ? ' selected' : ''}>${esc(t(`src.${x.id}`))}</option>`).join('')}</select></div></div>
     ${o.kind === 'server' ? '' : `<div class="setrow"><div class="lbl"><b>${t(`src.${o.kind}`)}</b><div class="sub">${t(`src.${o.kind}_sub`)}</div></div>
@@ -401,12 +401,76 @@ function taxonomyText(x) {
     building: t('models.tax_building'), error: t('models.tax_error', { msg: esc(x.error || '') }) }[x.state] || t('models.tax_waiting');
   return `${t('models.tax_api')}<div class="sub">${sub}</div>`;
 }
+/* Choice of the identification model: what each one costs and is worth, the change in progress, and the photos the other
+   one analysed. */
+const fmtGB = x => Number(x).toLocaleString(LANG, { maximumFractionDigits: 1 });
+function classifierCard(m) {
+  if (!m?.classifiers) return '';
+  const sw = m.switch, busy = ['downloading', 'loading'].includes(sw.state), gpu = m.hardware.device !== 'cpu';
+  const name = id => esc(m.classifiers.find(c => c.id === id)?.name || id), now = m.classifiers.find(c => c.active);
+  const rows = m.classifiers.map(c => {
+    const facts = [t('models.taxa', { n: fmtN(Math.round(c.species / 1000) * 1000) }), c.on_disk ? t('models.on_disk') : t('models.to_download', { gb: fmtGB(c.download_gb) }),
+      c.slowdown > 1 ? t('models.slower', { x: fmtGB(c.slowdown) }) : '', gpu ? (c.gpu_gb ? t('models.gpu_advised', { gb: fmtGB(c.gpu_gb) }) : '') : c.ram_gb ? t('models.ram', { gb: fmtGB(c.ram_gb) }) : '',
+      c.n ? t('models.exact', { pct: fmtPct(c.ok / c.n), ok: fmtN(c.ok), n: fmtN(c.n) }) : '', c.traits ? '' : t('models.no_traits')].filter(Boolean);
+    return `<div class="setrow"><div class="lbl"><b>${esc(c.name)}</b> <div class="sub">${facts.join(' · ')}</div></div>
+      <div class="ctl">${c.active ? `<span class="pill" data-active="${c.id}">✓ ${t('models.in_use')}</span>` : `<button class="btn" data-classifier="${c.id}"${busy ? ' disabled' : ''}>${t('models.use')}</button>`}</div></div>`;
+  }).join('');
+  const pct = sw.total ? 100 * sw.done / sw.total : 0;
+  const state = sw.state === 'downloading' ? `<div class="sub">${t('models.downloading', { name: name(sw.model), done: fmtGB(sw.done / 1e9), total: fmtGB(sw.total / 1e9) })}</div><div class="syncbar"><i style="width:${pct.toFixed(1)}%"></i></div>`
+    : sw.state === 'loading' ? `<div class="sub">${t('models.loading_model', { name: name(sw.model) })}</div>`
+    : sw.state === 'error' ? `<div class="warnline">⚠️ ${t('models.change_failed', { name: name(sw.model), old: esc(now.name), why: tOr(`models.error.${sw.code}`, sw.code) })}<div class="sub">${esc(sw.error)}</div></div>` : '';
+  const old = m.outdated ? `<div class="setrow"><div class="lbl">${t('models.outdated', { n: m.outdated })}<div class="sub">${t('models.outdated_sub')}</div></div>
+    <div class="ctl"><button class="btn" id="models-reanalyze"${busy ? ' disabled' : ''}>${t('models.reanalyze')}</button></div></div>` : '';
+  return `<section class="card" id="classifiercard"><h2>${t('models.choice')}</h2><div class="sub" style="font-size:13px;margin-bottom:12px">${t('models.choice_sub')}</div>${rows}
+    <div class="modelstate" aria-live="polite">${state}</div>${old}</section>`;
+}
+let modelTimer = null;
+/* While a model is downloaded or loaded: the card alone is redrawn. */
+function watchModels() {
+  clearTimeout(modelTimer);
+  if (!['downloading', 'loading'].includes(MODELS?.switch?.state) || STATE.view !== 'settings') return;
+  modelTimer = setTimeout(async () => {
+    const before = MODELS.switch;
+    try { MODELS = await api('/api/models'); } catch (e) {}   // server restarting: asked again
+    if (MODELS.switch.state === 'idle' && before.state !== 'idle') {
+      toast(t('models.changed', { name: esc(MODELS.classifiers.find(c => c.active).name) }));
+      SETS = await api('/api/settings').catch(() => SETS); loadStatus(); renderSettings(); return;
+    }
+    const card = $('#classifiercard');
+    if (card) { card.outerHTML = classifierCard(MODELS); bindModels(); }
+  }, 1500);
+}
+async function useClassifier(id) {
+  const c = MODELS.classifiers.find(x => x.id === id), gpu = MODELS.hardware.device !== 'cpu';
+  const have = gpu ? MODELS.hardware.memory_gb : MODELS.memory_limit_gb, need = gpu ? c.gpu_gb : c.ram_gb;
+  const ask = [t('models.ask', { name: c.name }), c.on_disk ? '' : t('models.ask_download', { gb: fmtGB(c.download_gb) }), t('models.choice_sub'),
+    !gpu && c.slowdown > 1 ? `⚠️ ${t('models.ask_cpu', { x: fmtGB(c.slowdown) })}` : '', have && need && have < need ? `⚠️ ${t('models.ask_memory', { have: fmtGB(have), need: fmtGB(need) })}` : ''];
+  if (!confirm(ask.filter(Boolean).join('\n\n'))) return;
+  try { SETS = await api('/api/settings', { method: 'PUT', body: JSON.stringify({ classifier_model: id }) }); }
+  catch (e) { toast(t('set.refused', { msg: esc(e.message) })); }
+  MODELS = await api('/api/models').catch(() => MODELS);
+  renderSettings();
+}
+async function reanalyzeOutdated() {
+  const m = MODELS, time = m.speed ? fmtMinutes(m.outdated * (m.speed.median_s + (m.speed_geo?.median_s || 0)) / 60) : null;
+  const ask = [t('models.reanalyze_ask', { n: fmtN(m.outdated), name: m.classifiers.find(c => c.active).name }), time ? t('models.reanalyze_time', { time }) : t('models.reanalyze_notime'), t('models.reanalyze_kept')];
+  if (!confirm(ask.join('\n\n'))) return;
+  try { const r = await api('/api/models/reanalyze', { method: 'POST' }); toast(t('models.reanalyze_done', { n: fmtN(r.requeued) })); loadStatus(); }
+  catch (e) { toast(t('set.refused', { msg: esc(e.message) })); }
+  MODELS = await api('/api/models').catch(() => MODELS);
+  renderSettings();
+}
+function bindModels() {
+  $$('#classifiercard [data-classifier]').forEach(b => b.onclick = () => useClassifier(b.dataset.classifier));
+  $('#models-reanalyze') && ($('#models-reanalyze').onclick = reanalyzeOutdated);
+  watchModels();
+}
 const STAGES = ['download', 'decode', 'megadetector', 'owlv2', 'crops', 'bioclip', 'geo', 'save'];
 const onnxName = p => p === 'CPUExecutionProvider' ? t('models.cpu') : ONNX_NAMES[p] || p;
 function modelsCard(m) {
   if (!m) return '';
   const hw = m.hardware, gpu = hw.device !== 'cpu';
-  const vendor = { nvidia: 'NVIDIA', amd: 'AMD', intel: 'Intel', apple: 'Apple' }[hw.vendor] || '';
+  const vendor = { nvidia: 'NVIDIA', amd: 'AMD', intel: 'Intel', apple: 'Apple' }[hw.vendor] || '', used = m.classifiers.find(c => c.active);
   const calc = gpu ? `GPU ${vendor} : ${esc(hw.gpu || hw.device)}${hw.memory_gb ? `, ${t('models.memory', { gb: hw.memory_gb })}` : ''}${hw.runtime ? ` · ${esc(hw.runtime)}` : ''}${m.batch ? ` · ${t('models.batch', { n: m.batch })}` : ''}` : t('models.cpu');
   const torchOn = gpu ? `GPU ${vendor}` : t('models.cpu');
   // MegaDetector runs under ONNX Runtime: its hardware may differ from PyTorch's.
@@ -422,8 +486,8 @@ function modelsCard(m) {
       ${mdWarn ? `<div class="warnline">⚠️ ${t('models.md_cpu_warning')}</div>` : ''}</dd>
     <dt>${t('models.flora')}</dt><dd>${m.open_detector ? `<b>OWLv2</b> (Google, Apache 2.0), ${t('models.open_vocab')}
       <div class="sub"><code>${esc(m.open_detector_model)}</code> · ${t('models.runs_on', { what: torchOn })}</div>` : `${t('models.disabled')} (<code>OPEN_DETECTOR=false</code>)`}</dd>
-    <dt>${t('models.identification')}</dt><dd><b>BioCLIP 2</b> (Imageomics, MIT) : ${t('models.bioclip', { n: 950000 })}
-      <div class="sub"><code>imageomics/bioclip-2</code> · ${t('models.runs_on', { what: torchOn })} · ${t('models.then_geo')}</div></dd>
+    <dt>${t('models.identification')}</dt><dd><b>${esc(used.name)}</b> (Imageomics, MIT) : ${t('models.bioclip', { arch: esc(used.architecture), n: fmtN(Math.round(used.species / 1000) * 1000) })}
+      <div class="sub"><code>${esc(used.repo)}</code> · ${t('models.runs_on', { what: torchOn })} · ${t('models.then_geo')}</div></dd>
     <dt>${t('models.taxonomy')}</dt><dd>${taxonomyText(m.taxonomy)}</dd>
     <dt>${t('models.small')}</dt><dd>${m.original === true ? t('models.small_on')
       : m.original === false ? t('models.small_off', { perm: '<code>asset.download</code>' })
@@ -433,8 +497,8 @@ function modelsCard(m) {
       ${m.speed_geo ? `<div>${t('models.speed_geo', { s: m.speed_geo.median_s })} <span class="sub">(${t('models.speed_geo_hint')})</span></div>` : ''}</dd>
     ${m.stages && Object.keys(m.stages).length ? `<dt>${t('models.stages')}</dt><dd>${STAGES.filter(k => k in m.stages)
       .map(k => `${t(`models.stage.${k}`)} <b>${m.stages[k]}</b>`).join(' · ')} <span class="sub">(${t('models.stages_hint')})</span></dd>` : ''}
-    <dt>${t('models.accuracy')}</dt><dd>${t('models.accuracy_value', { ok: 53, n: 73, pct: fmtPct(53 / 73) })} <span class="sub">(${t('models.accuracy_hint')})</span></dd>
-    <dt>${t('models.version')}</dt><dd><code>${esc(m.analyzer_id)}</code>${m.outdated ? `<div class="warnline">${t('models.outdated', { n: m.outdated })} : <code>taxonero reanalyze outdated</code></div>` : ''}</dd>
+    ${used.n ? `<dt>${t('models.accuracy')}</dt><dd>${t('models.accuracy_value', { ok: fmtN(used.ok), n: fmtN(used.n), pct: fmtPct(used.ok / used.n) })}</dd>` : ''}
+    <dt>${t('models.version')}</dt><dd><code>${esc(m.analyzer_id)}</code></dd>
     <dt>${t('models.libraries')}</dt><dd class="sub">${vers}</dd>
   </dl></section>`;
 }
@@ -481,7 +545,7 @@ function renderSettings(drop) {
   // Each language in its own language; "names only" if the interface is not translated (fallback: French).
   const opt = l => `${langName(l, l)}${l !== LANG && langName(l) !== langName(l, l) ? ` (${langName(l)})` : ''}${hasUI(l) ? '' : ` · ${t('set.lang.names_only')}`}`;
   // Tabs: each group of settings goes in the SET_TAB tab (Analysis by default).
-  const tabs = { source: goneCard() + sourceCard(SRC) + immichCard(IMM) + extraCard(SRC) + undoCard(), analysis: '', validation: '', models: modelsCard(MODELS), logs: logsCard(),
+  const tabs = { source: goneCard() + sourceCard(SRC) + immichCard(IMM) + extraCard(SRC) + undoCard(), analysis: '', validation: '', models: classifierCard(MODELS) + modelsCard(MODELS), logs: logsCard(),
     general: `<section class="card"><h2>${t('set.group.display')}</h2><div class="setrow"><div class="lbl"><b>${t('set.lang')}</b>
     <div class="sub">${t('set.lang.sub')}</div></div>
     <div class="ctl"><select id="set-lang" class="pill" aria-label="${esc(t('set.lang'))}">${langs.map(l => `<option value="${esc(l)}"${l === LANG ? ' selected' : ''}>${esc(opt(l))}</option>`).join('')}</select></div></div>
@@ -513,6 +577,7 @@ function renderSettings(drop) {
   bindGone();
   bindLogs();
   bindUndo();
+  bindModels();
   restore();
   showSetAnchor();
 }

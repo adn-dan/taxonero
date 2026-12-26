@@ -66,7 +66,7 @@ async function identifyFile(file) {
   const info = await api('/api/public/info').catch(() => null);
   if (req !== ID.req) return;
   if (info && file.size > info.max_mb * 2 ** 20) return failed(t('err.image_too_big', { max: info.max_mb }));
-  if (info && !info.models_loaded) $('#idwmsg').textContent = t(info.models_on_disk ? 'id.loading_models' : 'id.downloading_models');
+  if (info && !info.models_loaded) $('#idwmsg').textContent = t(info.models_on_disk ? 'id.loading_models' : 'id.downloading_models', { gb: info.models_gb });
   const t0 = Date.now(), tick = setInterval(() => {
     const el = $('#idwtime'); if (req !== ID.req || !el) return clearInterval(tick);
     el.textContent = new Intl.NumberFormat(LANG, { style: 'unit', unit: 'second', unitDisplay: 'short' }).format(Math.round((Date.now() - t0) / 1000));

@@ -167,6 +167,7 @@ code.perm.off { background: color-mix(in srgb, var(--bad) 15%, var(--surface)); 
 .seg button { border: 0; background: var(--bg); color: var(--ink-2); padding: 6px 12px; font: inherit; font-size: 13px; cursor: pointer; }
 .seg button + button { border-left: 1px solid var(--line); } .seg button.on { background: var(--primary-soft); color: var(--primary); font-weight: 500; }
 .seg.multi button.on::before { content: "✓ "; }
+.modelstate { font-size: 14px; } .modelstate:not(:empty) { padding: 0 0 14px; } .modelstate .warnline { color: var(--warn); font-size: 13px; }
 .envlist { display: grid; grid-template-columns: max-content 1fr; gap: 8px 16px; padding: 8px 0 16px; font-size: 14px; }
 .envlist dt { color: var(--muted); } .envlist dd { margin: 0; } .envlist code { font-size: 12px; }
 .envlist dd .sub { font-size: 12px; } .envlist .warnline { color: var(--warn); font-size: 13px; }
