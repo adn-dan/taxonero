@@ -16,6 +16,7 @@ geographic check, whose time depends on GBIF: the time given is the one of the m
 
 import argparse
 import json
+import os
 import shutil
 import subprocess
 import tempfile
@@ -60,39 +61,57 @@ class Watch(threading.Thread):
                     self.note("GPU, all programs", int(out.split()[0]) / 1024)
 
 
+def forget(paths) -> None:
+    """Files taken out of the disk cache: Linux counts a cached file against the program that read it first, so one left by an
+    earlier run would be missing from this one's memory."""
+    for p in paths:
+        fd = os.open(p, os.O_RDONLY)
+        os.posix_fadvise(fd, 0, 0, os.POSIX_FADV_DONTNEED)
+        os.close(fd)
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--photos", type=Path, required=True)
     ap.add_argument("--model", default="bioclip-2")
     ap.add_argument("--models", type=Path, default=Path("data/models"), help="folder of MegaDetector and of the additional species list")
     ap.add_argument("--device", default="auto", choices=("auto", "cpu"))
+    ap.add_argument("--gbif", type=Path, help="gbif-backbone.sqlite: its pages count in the memory limit, as in the container")
     ap.add_argument("--limit", type=int, default=12)
     args = ap.parse_args()
+    from huggingface_hub import constants
+
     from taxonero.config import Settings
     from taxonero.worker import Worker
+    if hasattr(os, "posix_fadvise"):
+        forget(Path(d) / f for folder in (constants.HF_HUB_CACHE, args.models) for d, _, files in os.walk(folder, followlinks=True) for f in files)
     watch = Watch()
     watch.start()
     with tempfile.TemporaryDirectory(dir=".") as tmp:
         folder, photos = Path(tmp).resolve(), sorted(args.photos.glob("*.jpg"))
         (folder / "models").symlink_to(args.models.resolve())
         (folder / "photos").mkdir()
+        if args.gbif:
+            shutil.copy(args.gbif, folder / args.gbif.name)
         for p in photos[::max(1, len(photos) // args.limit)][:args.limit]:
             shutil.copy(p, folder / "photos")
-        s = Settings(_env_file=None, data_dir=folder, source="local", photos_dir=folder / "photos", gbif_local=False, dashboard_no_auth=True,
+        s = Settings(_env_file=None, data_dir=folder, source="local", photos_dir=folder / "photos", gbif_local=bool(args.gbif), dashboard_no_auth=True,
                      classifier_model=args.model, device=args.device, backup_keep=0)
         w = Worker(s)
         w.check()
         t = time.time()
         analyzer = w.analyzer
         loading, after = time.time() - t, dict(watch.peak)
+        t = time.time()
         w.run_once(manual=True)
+        whole = time.time() - t
         info = w.models_info()
         done = w.db.execute("SELECT count(*) FROM asset WHERE analyzed_at IS NOT NULL").fetchone()[0]
         found = w.db.execute("SELECT count(*) FROM detection").fetchone()[0]
         stages = {k: round(v / max(n, 1), 3) for k, (v, n) in analyzer.timings.items()}
     watch.stop.set()
     print(json.dumps({"model": args.model, "device": info["hardware"]["device"], "gpu": info["hardware"].get("gpu"), "batch": info["hardware"].get("batch"),
-                      "photos": done, "detections": found, "loading_s": round(loading, 1), "speed": info["speed"], "seconds_per_photo": stages,
+                      "photos": done, "detections": found, "loading_s": round(loading, 1), "whole_run_s": round(whole, 1), "speed": info["speed"], "seconds_per_photo": stages,
                       "peak_gb_loading": {k: round(v, 2) for k, v in after.items()}, "peak_gb": {k: round(v, 2) for k, v in watch.peak.items()}}, indent=1))
     if info["hardware"]["device"] == "cuda":
         import torch
