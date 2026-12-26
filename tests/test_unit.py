@@ -5033,3 +5033,97 @@ def test_interface_says_trial_mode_not_dry_run():
     left = [(p.stem, k) for p in root.glob("*.json") for k, v in json.loads(p.read_text(encoding="utf-8")).items()
             if re.search(r"dry[- ]run", v, re.I)]
     assert not left
+def _huge_files(tmp_path, dim=4, names=None):
+    """Small files in the format of BioCLIP 2.5: (spec, names, embeddings, complement)."""
+    from dataclasses import replace
+    import numpy as np
+    from taxonero import classifiers
+    from taxonero.species_model import LANDMARKS
+    spec = classifiers.get("bioclip-2.5-huge")
+    row = lambda name: [["Animalia", "Chordata", "Class", "Order", "Family", *name.split()], ""]
+    shifted = [["Animalia", "Chordata", "Squamata", "Lacertidae", "Podarcis", "muralis", ""], ""]   # as published: a rank lost
+    published = [*(row(n) for n in LANDMARKS[4:]), shifted]
+    extra = [row(n) for n in (names or LANDMARKS[:4])]
+    rng = np.random.default_rng(0)
+    paths = [tmp_path / n for n in ("names.json", "emb.npy", "extra.json", "extra.npy")]
+    vectors = {}
+    for listed, path in ((published, paths[1]), (extra, paths[3])):
+        v = rng.normal(size=(dim, len(listed))).astype(np.float32)
+        v /= np.linalg.norm(v, axis=0)
+        np.save(path, v)
+        vectors[path.name] = v
+    paths[0].write_text(json.dumps(published))
+    paths[2].write_text(json.dumps({"model": spec.id, "revision": spec.weights.revision, "list": spec.names.revision,
+                                    "hidden": [len(published) - 1], "names": extra}))
+    return replace(spec, dim=dim, species=len(published), complement_species=len(extra)), *paths, vectors
+
+
+def test_species_list_of_2_5_refuses_what_does_not_go_together(tmp_path):
+    """Names, embeddings and complement of another model, another list or another size: a clear refusal, never species
+    named from the wrong rows. A list without lizards, snakes or bony fish is refused too."""
+    import numpy as np
+    from dataclasses import replace
+    from taxonero.classifiers import ModelFiles
+    from taxonero.species_model import SpeciesList
+    spec, names, emb, extra, extra_emb, _ = _huge_files(tmp_path)
+    ok = SpeciesList(spec, names, emb, (extra, extra_emb))
+    assert len(ok.lineages) == 9 and list(ok.hidden) == [4]
+
+    def refused(match, *args):
+        with pytest.raises(ModelFiles, match=match) as e:
+            SpeciesList(*args)
+        assert e.value.code == "mismatch"
+    refused("expected for BioCLIP 2.5", replace(spec, dim=3), names, emb, (extra, extra_emb))      # embeddings of another model
+    refused("expected for BioCLIP 2.5", replace(spec, species=6), names, emb, (extra, extra_emb))  # another list
+    refused("no Podarcis muralis, Natrix natrix, Testudo hermanni, Salmo trutta", spec, names, emb)
+    np.save(tmp_path / "long.npy", 3 * np.load(extra_emb))
+    refused("not normalised", spec, names, emb, (extra, tmp_path / "long.npy"))
+    data = json.loads(extra.read_text())
+    for k in ("model", "revision", "list"):
+        (tmp_path / "other.json").write_text(json.dumps(data | {k: "another"}))
+        refused("another model or another list", spec, names, emb, (tmp_path / "other.json", extra_emb))
+
+
+def test_scores_of_both_lists_share_one_softmax(tmp_path):
+    """The published list and its complement: one probability over all the names, the shifted entries at zero, the
+    temperature applied, and the same answer in the way a GPU computes (half precision, by pieces)."""
+    from types import SimpleNamespace
+    import numpy as np
+    import torch
+    from taxonero import species_model
+    spec, names, emb, extra, extra_emb, v = _huge_files(tmp_path, dim=16)
+    listed = species_model.SpeciesList(spec, names, emb, (extra, extra_emb))
+    m = object.__new__(species_model.SpeciesModel)
+    m.spec, m.device, m._torch, m.scale, m.species = SimpleNamespace(temperature=2.0), "cpu", torch, 10.0, listed
+    m.texts, m.hidden = [torch.from_numpy(np.array(p)) for p in listed.parts], torch.from_numpy(listed.hidden)
+    x = v["extra.npy"][:, 1] + .1 * v["emb.npy"][:, 0]   # close to Natrix natrix, in the complement
+    x = torch.from_numpy(x / np.linalg.norm(x))[None]
+    m.create_image_features = lambda images: x
+    row = m.top([None], 9, 8)[0]
+    z = 5.0 * (x.numpy()[0] @ np.concatenate([v["emb.npy"], v["extra.npy"]], 1))
+    z[4] = -np.inf
+    p = np.exp(z) / np.exp(z).sum()
+    assert row[0][0][5:] == ("Natrix", "natrix") and [q for _, q in row] == pytest.approx(sorted(p, reverse=True), abs=1e-6)
+    assert row[-1][1] == 0 and sum(q for _, q in row) == pytest.approx(1)
+    m.device, m.texts = "gpu", [t.to(torch.float16) for t in m.texts]
+    assert [q for _, q in m.top([None], 9, 8)[0]] == pytest.approx([q for _, q in row], abs=2e-3)
+
+
+def test_not_enough_disk_is_said_before_downloading(tmp_path, monkeypatch):
+    from collections import namedtuple
+    from taxonero import classifiers
+    monkeypatch.setattr(classifiers, "cached", lambda f: None)
+    monkeypatch.setattr(classifiers, "fetch", lambda *a, **k: pytest.fail("downloaded"))
+    monkeypatch.setattr(classifiers.shutil, "disk_usage", lambda p: namedtuple("U", "total used free")(9e9, 8e9, 1e9))
+    spec = classifiers.get("bioclip-2.5-huge")
+    with pytest.raises(classifiers.ModelFiles) as e:   # additional list not there: nothing downloaded for nothing
+        classifiers.download(spec, tmp_path)
+    assert e.value.code == "complement"
+    (tmp_path / "models").mkdir()
+    for p in classifiers.complement_paths(spec, tmp_path):
+        p.write_bytes(b"")
+    with pytest.raises(classifiers.ModelFiles, match="7.3 GB to download, 1.0 GB free") as e:
+        classifiers.download(spec, tmp_path)
+    assert e.value.code == "disk"
+
+

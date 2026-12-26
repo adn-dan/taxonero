@@ -1,5 +1,5 @@
 """Analysis of an image: detection (MegaDetector v6 for wildlife, open-vocabulary OWLv2
-for plants, fungi and small animals), classification (BioCLIP 2), geographic
+for plants, fungi and small animals), classification (BioCLIP), geographic
 reweighting (GBIF), hierarchical decision and cleanup of overlapping detections.
 """
 
@@ -17,6 +17,7 @@ import numpy as np
 import httpx
 from PIL import Image, ImageOps
 
+from . import classifiers
 from .taxonomy import RANKS, Taxonomy, species_name
 
 log = logging.getLogger(__name__)
@@ -368,26 +369,29 @@ def _tol_classifier(device: str):
 
 
 class Classifier:
-    def __init__(self, device: str = "cpu", k: int = 20):
-        from bioclip import Rank
-        self._rank = Rank.SPECIES
-        self.model = _tol_classifier(device)
-        self.k = k
+    def __init__(self, device: str = "cpu", k: int = 20, model: str = classifiers.DEFAULT, data_dir: Path = Path("data")):
+        self.spec = classifiers.get(model)
+        self.id, self.k = self.spec.id, k
         # Images per pass: a GPU processes many at once, the CPU gains nothing.
-        self.batch_size = 8 if device == "cpu" else 32
+        self.batch_size = 8 if device == "cpu" else max(1, int(32 * self.spec.gpu_batch))
+        if self.id == classifiers.DEFAULT:
+            from bioclip import Rank
+            self._rank = Rank.SPECIES
+            self.model = _tol_classifier(device)
+        else:
+            from .species_model import SpeciesModel
+            self.model = SpeciesModel(self.spec, device, data_dir)
 
     def classify(self, images: list[Image.Image]) -> list[list[Candidate]]:
+        if self.id != classifiers.DEFAULT:
+            return [[_candidate(dict(zip(RANKS, lineage)), lineage[6], p) for lineage, p in row]
+                    for row in self.model.top(images, self.k, self.batch_size)]
         # callback: pybioclip then shows no progress bar (one per batch, in the log of the container)
         preds = self.model.predict(images, self._rank, k=self.k, batch_size=self.batch_size, callback=lambda done, total: None)
         out: list[list[Candidate]] = [[] for _ in images]
         for p in preds:
             idx = int(p["file_name"])  # pybioclip indexes PIL images by position
-            lineage = {r: p[r] for r in RANKS[:-1] if p.get(r)}
-            name = species_name(p["genus"], p["species_epithet"])
-            lineage["species"] = name
-            if " " in name:   # genus of the name actually kept (species_name)
-                lineage["genus"] = name.split()[0]
-            out[idx].append(Candidate(name=name, score=float(p["score"]), lineage=lineage))
+            out[idx].append(_candidate(p, p["species_epithet"], float(p["score"])))
         for c in out:
             c.sort(key=lambda x: -x.score)
         return out
@@ -397,6 +401,16 @@ class Classifier:
         rows = [self.model.create_image_features(images[i:i + self.batch_size]).float().cpu().numpy()
                 for i in range(0, len(images), self.batch_size)]
         return np.concatenate(rows) if rows else np.zeros((0, 0), dtype=np.float32)
+
+
+def _candidate(ranks: dict, epithet: str, score: float) -> Candidate:
+    """Candidate from a label of the species list (ranks above the species, epithet)."""
+    lineage = {r: ranks[r] for r in RANKS[:-1] if ranks.get(r)}
+    name = species_name(ranks["genus"], epithet)
+    lineage["species"] = name
+    if " " in name:   # genus of the name actually kept (species_name)
+        lineage["genus"] = name.split()[0]
+    return Candidate(name=name, score=score, lineage=lineage)
 
 
 # Weight of a candidate whose kingdom does not match the detector hint (soft hint:
@@ -712,7 +726,7 @@ class Analyzer:
         p, classified, whole = inferred
         cands = lambda cs: [asdict(c) for c in cs]
         data = {"boxes": [asdict(b) for b in p["boxes"]], "hints": [asdict(b) for b in p["hints"]],
-                "lat": p["lat"], "lon": p["lon"], "context": p["context"],
+                "lat": p["lat"], "lon": p["lon"], "context": p["context"], "classifier": p.get("classifier"),
                 "classified": [cands(cs) for cs in classified], "whole": cands(whole) if whole is not None else None}
         return zlib.compress(json.dumps(data, separators=(",", ":"), default=float).encode())
 
@@ -722,7 +736,7 @@ class Analyzer:
         d = json.loads(zlib.decompress(blob))
         cands = lambda cs: [Candidate(**c) for c in cs]
         p = {"boxes": [Box(**b) for b in d["boxes"]], "hints": [Box(**b) for b in d["hints"]],
-             "lat": d["lat"], "lon": d["lon"], "context": d["context"]}
+             "lat": d["lat"], "lon": d["lon"], "context": d["context"], "classifier": d.get("classifier")}
         return p, [cands(cs) for cs in d["classified"]], cands(d["whole"]) if d["whole"] is not None else None
 
     def decide_many(self, inferred: list[tuple], groups: frozenset[str] = ALL_GROUPS) -> list[list[Analysis]]:
@@ -773,11 +787,13 @@ class Analyzer:
         self._timed("crops", t0)
         # Single subject: average of crop + whole image (context helps, see benchmark).
         context = len(boxes) == 1 and boxes[0].area < 0.999
-        return {"image": image, "boxes": boxes, "crops": crops, "hints": hints, "lat": lat, "lon": lon, "context": context}
+        return {"image": image, "boxes": boxes, "crops": crops, "hints": hints, "lat": lat, "lon": lon, "context": context,
+                "classifier": classifiers.used_by(self)}
 
     def _decide(self, p: dict, classified: list[list[Candidate]], whole: list[Candidate] | None,
                 groups: frozenset[str] = ALL_GROUPS) -> list[Analysis]:
         crop_only = classified[0] if whole is not None else None
+        spec = classifiers.get(p.get("classifier"))   # the model these candidates come from: its thresholds
         if whole is not None:
             classified = [average(classified[0], whole)]
         results = []
@@ -788,7 +804,7 @@ class Analyzer:
                 continue
             excluded: list[Candidate] = []
             ranked = rerank(cands, self.taxonomy, p["lat"], p["lon"], b.kingdom, self.drop, excluded, tolerant=self.tolerant)
-            d = decide(ranked, self.taxonomy, tolerant=self.tolerant)
+            d = decide(ranked, self.taxonomy, spec.species_threshold, spec.higher_threshold, tolerant=self.tolerant)
             d.excluded = excluded
             results.append(Analysis(b, d, frame_support=frame_support(crop_only, d) if crop_only else None))
         results = [r for r in dedupe(fix_false_animals(results)) if group_of_result(r) in groups]
