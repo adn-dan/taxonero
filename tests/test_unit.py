@@ -5238,12 +5238,36 @@ def test_0_6_1_trait_models_are_kept_as_those_of_bioclip_2(tmp_path):
         db.close()
 
 
+def test_thresholds_of_2_5_are_its_own():
+    """Same candidate at 0.47 between the two species thresholds: a species for 2.5, not for BioCLIP 2, whose settings
+    have not moved since 0.6.1. The temperature divides the logits."""
+    from types import SimpleNamespace
+    import torch
+    from taxonero import classifiers
+    from taxonero.config import Settings
+    from taxonero.pipeline import Analyzer, Box, Candidate
+    from taxonero.species_model import SpeciesModel
+    old, huge = classifiers.get("bioclip-2"), classifiers.get("bioclip-2.5-huge")
+    assert (old.temperature, old.species_threshold, old.higher_threshold, old.defaults) == (1.0, .5, .7, {})
+    assert Settings.model_fields["auto_confirm_threshold"].default == .85 and huge.defaults["auto_confirm_threshold"] > .85
+    lineage = {"kingdom": "Animalia", "phylum": "Chordata", "class": "Aves", "order": "Passeriformes", "family": "Paridae"}
+    cands = lambda: [Candidate(name=n, score=p, lineage=lineage | {"genus": n.split()[0], "species": n})
+                     for n, p in (("Parus major", .47), ("Cyanistes caeruleus", .3), ("Periparus ater", .2))]
+    tx = SimpleNamespace(match=lambda *a, **k: None, prefetch_candidates=lambda *a, **k: None, geo=lambda *a, **k: None)
+    rank = lambda model: Analyzer(None, None, tx)._decide(
+        {"boxes": [Box(0, 0, 1, 1, .9, "animal", "Animalia")], "hints": [], "lat": None, "lon": None, "context": False, "classifier": model},
+        [cands()], None)[0].decision.rank
+    assert rank(huge.id) == "species" and rank(old.id) != "species" and rank(None) == rank(old.id)
+    m = SpeciesModel.__new__(SpeciesModel)
+    m._torch, m.device, m.scale, m.spec = torch, "cpu", 100.0, huge
+    m.texts, m.hidden = [torch.eye(3)], torch.tensor([], dtype=torch.long)
+    assert m.logits(torch.tensor([[1.0, 0, 0]]))[0, 0].item() == pytest.approx(100 / huge.temperature)
+
+
 def test_model_defaults_give_way_to_the_choices_of_the_user(tmp_path, monkeypatch):
     """Defaults measured for a model apply only to it, and never over a value chosen in the page or the environment."""
-    from dataclasses import replace
     from taxonero import classifiers
-    huge = replace(classifiers.get("bioclip-2.5-huge"), defaults={"auto_confirm_threshold": .97})
-    monkeypatch.setitem(classifiers.SPECS, huge.id, huge)
+    huge = classifiers.get("bioclip-2.5-huge")
     for i, (given, saved, expected) in enumerate((({}, {}, .97), ({"auto_confirm_threshold": .9}, {}, .9), ({}, {"auto_confirm_threshold": .8}, .8))):
         (tmp_path / str(i)).mkdir()
         s, w = _local_worker(tmp_path / str(i), **given)

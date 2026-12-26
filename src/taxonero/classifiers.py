@@ -93,7 +93,10 @@ SPECS = {s.id: s for s in (
          embeddings=File(_TOL, "embeddings/txt_emb_bioclip-2.5-vith14.npy", 3_255_820_416, "dataset", _HUGE_TEXTS),
          names=File(_TOL, "embeddings/txt_emb_bioclip-2.5-vith14.json", 84_142_188, "dataset", _HUGE_TEXTS),
          config=File(_HUGE, "open_clip_config.json", 560, None, _HUGE_REV),
-         dim=1024, species=794_878, complement="bioclip-2.5-huge-species", complement_species=70_872, slowdown=2.0, gpu_batch=0.5),
+         dim=1024, species=794_878, complement="bioclip-2.5-huge-species", complement_species=70_872, slowdown=2.0, gpu_batch=0.5,
+         # Cross-validated on 569 iNaturalist photos (dev/benchmark_app.py report): the raw confidence of 2.5 is too high; at 0.97
+         # it confirms as many right species as BioCLIP 2 at 0.85, with fewer errors.
+         temperature=1.7, species_threshold=0.45, defaults={"auto_confirm_threshold": 0.97}),
 )}
 
 
