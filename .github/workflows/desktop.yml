@@ -33,12 +33,13 @@ jobs:
           python-version: "3.12"
       # Linux: the launcher contains its Python, and only starts where the glibc is as recent as on the machine that
       # compiled it. Portable Python of uv (python-build-standalone, glibc 2.17) instead of the one of Ubuntu 24.04 (2.38).
+      # 3.12.16 or later: before, its Tk was built without Xft (text of the installation window not smoothed).
       # uv: pinned and verified by prepare.py; it only accepts the builds whose checksums it knows.
       - name: Portable Python (Linux)
         if: runner.os == 'Linux'
         run: |
           python3 -c "import sys; sys.path.insert(0, 'packaging'); import prepare; prepare.fetch_uv()"
-          packaging/build/uv/uv venv --seed --managed-python --python 3.12.15 "$RUNNER_TEMP/python"
+          packaging/build/uv/uv venv --seed --managed-python --python 3.12.16 "$RUNNER_TEMP/python"
           echo "$RUNNER_TEMP/python/bin" >> "$GITHUB_PATH"
       - name: Version
         shell: bash

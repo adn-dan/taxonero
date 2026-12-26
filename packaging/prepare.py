@@ -17,15 +17,15 @@ import urllib.request
 import zipfile
 from pathlib import Path
 
-UV_VERSION = "0.13.0"
+UV_VERSION = "0.14.0"
 # .sha256 files of the version, published by Astral: to update with UV_VERSION.
 UV_SHA256 = {
-    "x86_64-pc-windows-msvc": "088962f9e7b7bd9ea740c04c650b2a21c8928c345bd99ac24350dc924dba656c",
-    "aarch64-pc-windows-msvc": "cb54028b59aa87f11cf6dec293ce000420043a49a8aea522e822a671321f8932",
-    "x86_64-apple-darwin": "5f44dcbde809b632f47c36fadb241cb4d6f9af71d0c8f172b5d2026d3dde742c",
-    "aarch64-apple-darwin": "a9c1b29002cf3c83f07fa9cd8a887a3be0107d90e23189721221e7257db8e3d6",
-    "x86_64-unknown-linux-gnu": "1468ebd5a5541121837c5a2817b9972ba6090fa6caa3d142620850a47fb75154",
-    "aarch64-unknown-linux-gnu": "3ccfb6af6e242433eb552f7d9676abd5412c6595c497e990d9c8cb7b5bd4d2c3",
+    "x86_64-pc-windows-msvc": "4599e5fcab7f4eb1c1524c2ead0a95f825971b5d32015cdc22477193b4b7e27f",
+    "aarch64-pc-windows-msvc": "8499027486706f43a068b484e8ff22cc2eafe84d9207da46de848832544ff404",
+    "x86_64-apple-darwin": "07fdb9ee2c47f75a690aa112499a47795d16f4d4c6003e1fb039d129a7f75f45",
+    "aarch64-apple-darwin": "9f29a3f22aff771cb5695eb5e3f77e359177e6d09ea0278b0aa3928ec6b63fb1",
+    "x86_64-unknown-linux-gnu": "5ef099434875a9c9178db4c6d058b829f9b0619aaf9258ee38dec848acc216b9",
+    "aarch64-unknown-linux-gnu": "8c02faed8eca1fba99194a9ee56c4795ff78d894bb28559cc2898257d7a88fef",
 }
 HERE = Path(__file__).parent
 ROOT = HERE.parent

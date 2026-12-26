@@ -314,22 +314,11 @@ class WindowUI:
 
     def __init__(self):
         import tkinter as tk
-        from tkinter import font, ttk
+        from tkinter import ttk
         self.tk, self.root = tk, tk.Tk()
         if self.root.tk.call("tk", "windowingsystem") == "x11":   # Linux: the least dated of the themes of Tk
             ttk.Style().theme_use("clam")
-        try:   # without Xft (Linux launcher), signs outside Latin-1 come out as others
-            self.latin1 = self.root.tk.call("tk::pkgconfig", "get", "fontsystem") == "x11"
-        except tk.TclError:
-            self.latin1 = False
         self.root.configure(background=ttk.Style().lookup("TFrame", "background"))
-        # Derived from the font of Tk, not asked for by that name: the Tk of the Linux launcher has no Xft, and would take
-        # the first font of the X server instead (small, never bold).
-        bold = font.nametofont("TkDefaultFont").copy()
-        bold.configure(size=11, weight="bold")
-        fixed = font.nametofont("TkFixedFont").copy()
-        fixed.configure(size=9)
-        self.fonts = bold, fixed   # forgotten by Tk without a reference
         self.root.title(tr("title"))
         self.root.geometry("620x360")
         self.root.minsize(420, 260)
@@ -337,11 +326,11 @@ class WindowUI:
         frame.pack(fill="both", expand=True)
         self.intro = ttk.Label(frame, wraplength=580, justify="left")
         self.intro.pack(anchor="w")
-        self.label = ttk.Label(frame, font=bold, wraplength=580, justify="left")
+        self.label = ttk.Label(frame, font=("TkDefaultFont", 11, "bold"), wraplength=580, justify="left")
         self.label.pack(anchor="w", pady=(12, 4))
         self.bar = ttk.Progressbar(frame, maximum=STEPS, mode="determinate")
         self.bar.pack(fill="x")
-        self.log = tk.Text(frame, height=10, wrap="none", state="disabled", relief="flat", font=fixed)
+        self.log = tk.Text(frame, height=10, wrap="none", state="disabled", relief="flat", font="TkFixedFont")
         self.log.pack(fill="both", expand=True, pady=(12, 0))
         self.buttons = ttk.Frame(frame)
         self.retry = ttk.Button(self.buttons, text=tr("try_again"))
@@ -352,22 +341,19 @@ class WindowUI:
     def _quit(self):
         os._exit(1)   # closed during the installation: uv stops with the process
 
-    def _shown(self, text):
-        return text.replace("…", "...").encode("latin-1", "replace").decode("latin-1") if self.latin1 else text
-
     def _later(self, fn):
         self.root.after(0, fn)
 
     def step(self, i, n, text):
         def f():
-            self.label.config(text=self._shown(f"{i}/{n} · {text}…"))
+            self.label.config(text=f"{i}/{n} · {text}…")
             self.bar.config(value=i - 1)
         self._later(f)
 
     def line(self, text):
         def f():
             self.log.config(state="normal")
-            self.log.insert("end", self._shown(text) + "\n")
+            self.log.insert("end", text + "\n")
             self.log.delete("1.0", "end-200l")   # last 200 lines
             self.log.see("end")
             self.log.config(state="disabled")
@@ -381,7 +367,7 @@ class WindowUI:
         self._later(f)
 
     def run(self, work, intro):
-        self.intro.config(text=self._shown(intro))
+        self.intro.config(text=intro)
 
         def target():
             try:
