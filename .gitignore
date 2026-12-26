@@ -8,6 +8,7 @@ dev/.env.dev
 dev/photos/
 dev/photos_domestic/
 dev/photos_annotated/
+dev/photos_recent/
 data/
 *.sqlite
 .pytest_cache/
