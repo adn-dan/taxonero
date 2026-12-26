@@ -109,7 +109,7 @@ async function createBox(created) {
   $('#vi-body').innerHTML = `<div class="empty">${t('det.identifying')}</div>`;
   const at = here(), before = new Set(cur().detections.map(x => x.id));
   try {
-    const a = putAsset(at, await api(`/api/assets/${at.id}/boxes`, { method: 'POST', body: JSON.stringify(box) }));
+    const a = await saving(async () => putAsset(at, await api(`/api/assets/${at.id}/boxes`, { method: 'POST', body: JSON.stringify(box) })));
     const made = a.detections.find(x => !before.has(x.id));
     if (made) pushUndo({ asset: at.id, det: made.id, created: true });   // U deletes the created box
     if (isShown(at)) V.sel = Math.max(0, a.detections.findIndex(x => x === made));
@@ -162,7 +162,7 @@ async function commitEdit({ id, before }) {
   pushUndo({ asset: at.id, det: d.id, prev: snapshot(d) });
   $('#vi-body').innerHTML = `<div class="empty">${t('det.reidentify')}</div>`;
   try {
-    putAsset(at, await api(`/api/detections/${d.id}/box`, { method: 'PUT', body: JSON.stringify(b) }));
+    await saving(async () => putAsset(at, await api(`/api/detections/${d.id}/box`, { method: 'PUT', body: JSON.stringify(b) })));
   } catch (err) { fail(err); }
   loadStatus();
   if (isShown(at)) { V.sel = Math.max(0, cur().detections.findIndex(x => x.id === id)); drawViewer(); }

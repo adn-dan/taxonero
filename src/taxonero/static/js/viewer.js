@@ -9,9 +9,15 @@ const isShown = at => V.open && V.list === at.list && cur()?.asset_id === at.id;
 function putAsset(at, a) {
   const i = at.list.findIndex(x => x.asset_id === at.id); if (i < 0) return a;
   at.list[i] = { ...at.list[i], ...a };
-  if (V.open && V.list === at.list) V.touched.add(i);
-  else if (at.list === P.assets && STATE.view === 'photos') refreshTiles([i]);   // viewer closed in the meantime
+  if (!V.open && at.list === P.assets && STATE.view === 'photos') refreshTiles([i]);   // viewer closed in the meantime
+  else if (V.list === at.list) V.touched.add(i);
   return at.list[i];
+}
+/* Changes sent and not finished (answer, then the photo read again): closeViewer waits for them. */
+const SAVES = new Set();
+async function saving(job) {
+  const p = job(); SAVES.add(p);
+  try { return await p; } finally { SAVES.delete(p); }
 }
 const firstPending = a => Math.max(0, a?.detections.findIndex(d => d.status === 'pending') ?? 0);
 
@@ -56,10 +62,16 @@ function closeViewer(silent) {
     const lead = [...P.members].find(([, mem]) => mem.includes(V.i))?.[0] ?? V.i;
     tileAt(lead)?.scrollIntoView({ block: 'nearest' });
   }
-  if (!V.touched.size) return;
   // Photos: statuses up to date without reloading the grid; record: its figures and photos may have changed.
   if (STATE.view === 'photos' && V.list === P.assets) refreshTiles(V.touched);
-  else if (gridActive()) reloadPage();
+  else if (gridActive()) reloadIfChanged();
+}
+async function reloadIfChanged() {
+  const { list, touched } = V, seq = routeSeq;
+  while (SAVES.size) await Promise.allSettled([...SAVES]);
+  if (seq !== routeSeq || !touched.size) return;   // other page, or already reloaded
+  if (V.open) { if (V.list === list) touched.forEach(i => V.touched.add(i)); return; }   // opened again: at its next closing
+  reloadPage();
 }
 async function go(delta) {
   const n = V.i + delta;
@@ -153,9 +165,12 @@ function traitLine(d, trait) {
 }
 async function setTrait(d, trait, v) {
   const at = here(), value = d[trait] === v && d[`${trait}_by`] === 'user' ? null : v;
-  try { await api(`/api/detections/${d.id}/trait/${trait}`, { method: 'POST', body: JSON.stringify({ value }) }); }
-  catch (e) { fail(e); return; }
-  await refreshAsset(at);
+  try {
+    await saving(async () => {
+      await api(`/api/detections/${d.id}/trait/${trait}`, { method: 'POST', body: JSON.stringify({ value }) });
+      await refreshAsset(at);
+    });
+  } catch (e) { fail(e); }
 }
 function statusBadge(d) {
   if (d.status === 'pending' && d.audit) return `<span class="badge2 pending" title="${esc(t('det.audit_hint'))}">${t('det.audit')}</span>`;
@@ -288,9 +303,11 @@ async function chooseTaxon() {
   if (curDet()) { act('confirm', { gbif_key: tx.gbif_key }); return; }
   const id = at.id;
   try {
-    const r = await api('/api/photos/bulk', { method: 'POST', body: JSON.stringify({ asset_ids: [id], action: 'taxon', gbif_key: tx.gbif_key }) });
-    pushUndo({ asset: id, bulk: { changed: r.changed, created: r.created } });
-    await refreshAsset(at);
+    await saving(async () => {
+      const r = await api('/api/photos/bulk', { method: 'POST', body: JSON.stringify({ asset_ids: [id], action: 'taxon', gbif_key: tx.gbif_key }) });
+      pushUndo({ asset: id, bulk: { changed: r.changed, created: r.created } });
+      await refreshAsset(at);
+    });
   } catch (e) { fail(e); }
 }
 /* sel: subject to display next, if the photo is still displayed. */
@@ -326,7 +343,7 @@ let reviewing = false;
 async function review(job) {
   if (reviewing) return null;
   reviewing = true;
-  try { return await job(); } catch (e) { fail(e); return null; } finally { reviewing = false; }
+  try { return await saving(job); } catch (e) { fail(e); return null; } finally { reviewing = false; }
 }
 async function act(kind, body) {
   const d = curDet(), at = here(); if (!d) return;
@@ -392,7 +409,8 @@ async function refreshList(ids) {
 const UNDO = [];
 function drawUndo() { $('#b-undo').hidden = !UNDO.length; $('#v-undo').disabled = !UNDO.length; }
 function pushUndo(entry) { UNDO.push(entry); drawUndo(); }
-async function undo() {
+const undo = () => saving(undoLast);
+async function undoLast() {
   const u = UNDO.pop(); if (!u) return;
   drawUndo();
   const post = (path, body) => api(path, { method: 'POST', body: JSON.stringify(body) });

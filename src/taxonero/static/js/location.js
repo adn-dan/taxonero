@@ -68,5 +68,5 @@ async function editLocation() {
   const a = cur(), at = here(); if (!a) return;
   const p = await pickLocation({ current: a.geo_user ? { lat: a.lat, lon: a.lon } : null, canClear: !!a.geo_user });
   if (!p) return false;
-  try { await sendLocation({ asset_ids: [a.asset_id] }, p); await refreshAsset(at); if (isShown(at)) drawViewer(); return true; } catch (e) { fail(e); return false; }
+  try { await saving(async () => { await sendLocation({ asset_ids: [a.asset_id] }, p); await refreshAsset(at); }); if (isShown(at)) drawViewer(); return true; } catch (e) { fail(e); return false; }
 }

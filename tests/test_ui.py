@@ -983,6 +983,35 @@ def test_filter_and_scroll_restored_on_return(browser, base_url):
     ctx.close()
 
 
+SLOW_REVIEW = """() => { const real = window.fetch; window.saved = 0;
+    window.fetch = async (u, o) => { if (!/^\\/api\\/detections\\/\\d+\\/reject$/.test(u)) return real(u, o);
+      await new Promise(ok => setTimeout(ok, 1500)); const r = await real(u, o); window.saved++; return r; }; }"""
+
+
+@pytest.mark.parametrize("reopened", [False, True], ids=["closed", "reopened"])
+def test_species_page_refreshed_when_the_viewer_closes_before_the_answer(page, reopened):
+    """Photo rejected, viewer closed at once, answer 1.5 s later: the grid and the total follow, also when another photo
+    has been opened in the meantime."""
+    page.goto(page.url.split("#")[0] + "#species/5219243")
+    page.wait_for_selector("#sppage #pgrid .tile")
+    total, first = page.evaluate("[P.counts.all, P.assets[0].asset_id]")
+    page.evaluate(SLOW_REVIEW)
+    page.locator("#sppage #pgrid .tile").nth(0).click()
+    page.click("#viewer.on #b-no")
+    page.click("#v-close")
+    page.wait_for_selector("#viewer:not(.on)", state="attached")
+    assert page.evaluate("saved") == 0                       # closed before the answer
+    if reopened:
+        page.locator("#sppage #pgrid .tile").nth(1).click()
+        page.wait_for_selector("#viewer.on")
+        page.wait_for_function("saved && !reviewing")
+        assert page.evaluate("V.open")                       # not closed by the end of the save
+        page.click("#v-close")
+    page.wait_for_function(f"P.counts.all === {total - 1}")
+    assert not page.evaluate("id => P.assets.some(a => a.asset_id === id)", first)
+    assert not page.errors, page.errors
+
+
 def test_species_page_has_common_grid_and_refreshes(page):
     """Species page: same grid (selection); a rejected photo leaves it and the figures follow."""
     page.goto(page.url.split("#")[0] + "#species/5219243")
@@ -994,8 +1023,8 @@ def test_species_page_has_common_grid_and_refreshes(page):
     page.click("#selbar [data-b=none]")
     page.locator("#sppage #pgrid .tile").nth(0).click()
     page.wait_for_selector("#viewer.on #b-no")
-    page.click("#b-no")
-    page.wait_for_timeout(500)
+    with page.expect_response(lambda r: r.request.method == "POST" and r.url.endswith("/reject")):
+        page.click("#b-no")
     page.click("#v-close")
     page.wait_for_function(f"P.counts.all === {total - 1}")
     assert page.evaluate("P.scope.taxon") == 5219243 and n >= 1
