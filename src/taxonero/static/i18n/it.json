@@ -318,7 +318,7 @@
  "models.ask": "Usare {name}?",
  "models.ask_download": "Verranno scaricati {gb} GB.",
  "models.ask_cpu": "Qui non viene usata alcuna GPU: l'analisi sarà circa {x} volte più lenta.",
- "models.ask_memory": "Memoria disponibile: {have} GB. Consigliata: {need} GB. L'applicazione potrebbe essere arrestata.",
+ "models.ask_memory": "Memoria disponibile: {have} GB. Consigliata: {need} GB. L'applicazione potrebbe diventare molto lenta o essere arrestata.",
  "models.outdated_sub": "I loro risultati restano validi; rianalizzarle usa il modello attuale.",
  "models.reanalyze": "Rianalizza",
  "models.reanalyze_ask": "Rianalizzare {n} foto con {name}?",

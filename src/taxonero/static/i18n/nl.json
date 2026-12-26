@@ -307,7 +307,7 @@
  "models.ask": "{name} gebruiken?",
  "models.ask_download": "Er wordt {gb} GB gedownload.",
  "models.ask_cpu": "Hier wordt geen GPU gebruikt: de analyse wordt ongeveer {x} keer trager.",
- "models.ask_memory": "Beschikbaar geheugen: {have} GB. Aanbevolen: {need} GB. De toepassing kan worden gestopt.",
+ "models.ask_memory": "Beschikbaar geheugen: {have} GB. Aanbevolen: {need} GB. De toepassing kan erg traag worden of worden gestopt.",
  "models.outdated_sub": "Hun resultaten blijven geldig; opnieuw analyseren gebruikt het huidige model.",
  "models.reanalyze": "Opnieuw analyseren",
  "models.reanalyze_ask": "{n} foto's opnieuw analyseren met {name}?",

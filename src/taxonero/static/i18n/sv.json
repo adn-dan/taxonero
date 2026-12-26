@@ -307,7 +307,7 @@
  "models.ask": "Använda {name}?",
  "models.ask_download": "{gb} GB kommer att laddas ner.",
  "models.ask_cpu": "Ingen GPU används här: analysen blir cirka {x} gånger långsammare.",
- "models.ask_memory": "Tillgängligt minne: {have} GB. Rekommenderat: {need} GB. Programmet kan stoppas.",
+ "models.ask_memory": "Tillgängligt minne: {have} GB. Rekommenderat: {need} GB. Programmet kan bli mycket långsamt eller stoppas.",
  "models.outdated_sub": "Deras resultat gäller fortfarande; en ny analys använder den nuvarande modellen.",
  "models.reanalyze": "Analysera igen",
  "models.reanalyze_ask": "Analysera {n} foton igen med {name}?",

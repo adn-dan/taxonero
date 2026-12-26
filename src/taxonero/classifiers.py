@@ -62,7 +62,7 @@ class Spec:
     traits: bool = True            # sex and life stage reliable with its embeddings (traits.py)
     # Defaults of the settings measured with this model; a value set by the user or the environment comes first.
     defaults: dict = field(default_factory=dict)
-    accuracy: tuple[int, int] = (0, 0)   # right species, photos (same photos for every model)
+    accuracy: tuple[int, int] = (0, 0)   # right species, photos (same photos for every model: half "tune" of dev/fetch_recent.py)
 
     @property
     def files(self) -> tuple[File, ...]:
@@ -87,7 +87,7 @@ SPECS = {s.id: s for s in (
          weights=File("imageomics/bioclip-2", "open_clip_model.safetensors", 1_710_517_724),
          embeddings=File(_TOL, "embeddings/txt_emb_species.npy", 2_664_821_888, "dataset"),
          names=File(_TOL, "embeddings/txt_emb_species.json", 91_586_174, "dataset"),
-         config=None, dim=768, species=867_455),
+         config=None, dim=768, species=867_455, ram_gb=6.3, accuracy=(411, 569)),
     Spec(id="bioclip-2.5-huge", name="BioCLIP 2.5 Huge", architecture="ViT-H/14", repo=_HUGE,
          weights=File(_HUGE, "open_clip_model.safetensors", 3_944_517_804, None, _HUGE_REV),
          embeddings=File(_TOL, "embeddings/txt_emb_bioclip-2.5-vith14.npy", 3_255_820_416, "dataset", _HUGE_TEXTS),
@@ -96,7 +96,9 @@ SPECS = {s.id: s for s in (
          dim=1024, species=794_878, complement="bioclip-2.5-huge-species", complement_species=70_872, slowdown=2.0, gpu_batch=0.5,
          # Cross-validated on 569 iNaturalist photos (dev/benchmark_app.py report): the raw confidence of 2.5 is too high; at 0.97
          # it confirms as many right species as BioCLIP 2 at 0.85, with fewer errors.
-         temperature=1.7, species_threshold=0.45, defaults={"auto_confirm_threshold": 0.97}),
+         temperature=1.7, species_threshold=0.45, defaults={"auto_confirm_threshold": 0.97},
+         # Weights and lists are read at each photo: with 7 GB instead of 8.1, four times slower per photo (dev/measure_app.py).
+         ram_gb=8.1, accuracy=(440, 569)),
 )}
 
 

@@ -296,7 +296,7 @@
  "models.ask": "使用 {name}？",
  "models.ask_download": "将下载 {gb} GB。",
  "models.ask_cpu": "此处未使用 GPU：分析将慢约 {x} 倍。",
- "models.ask_memory": "可用内存：{have} GB。建议：{need} GB。应用程序可能会被终止。",
+ "models.ask_memory": "可用内存：{have} GB。建议：{need} GB。应用程序可能会变得很慢或被终止。",
  "models.outdated_sub": "其结果仍然有效；重新分析将使用当前模型。",
  "models.reanalyze": "重新分析",
  "models.reanalyze_ask": "使用 {name} 重新分析 {n} 张照片？",
