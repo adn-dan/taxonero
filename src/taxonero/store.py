@@ -62,6 +62,7 @@ CREATE TABLE IF NOT EXISTS detection (
     model_key    INTEGER,
     model_rank   TEXT,
     model_conf   REAL,
+    classifier   TEXT,                          -- identification model of the proposal (classifiers.py); NULL: bioclip-2, or drawn without one
     series_n     INTEGER,                       -- photos of the series proposing the same species (series.py)
     smoothed     INTEGER,                       -- 1: proposal replaced by the dominant species of the series
     presmooth    TEXT,                          -- JSON: proposal from before smoothing, restored if the rule no longer justifies it
@@ -106,7 +107,8 @@ CREATE TABLE IF NOT EXISTS trait_model (
     model        BLOB,
     fetched      REAL NOT NULL,
     labels       TEXT,                          -- JSON: the values the model tells apart, in the order of its rows
-    PRIMARY KEY (taxon_key, trait)
+    classifier   TEXT NOT NULL DEFAULT 'bioclip-2',  -- identification model whose embeddings it reads
+    PRIMARY KEY (taxon_key, trait, classifier)
 );
 
 CREATE TABLE IF NOT EXISTS written (
@@ -205,11 +207,33 @@ def _migrate(db: sqlite3.Connection) -> None:
             col = line.split()[0]
             if col not in have:
                 db.execute(f"ALTER TABLE {table} ADD COLUMN {line.replace('NOT NULL', '')}")
+    _split_trait_models(db)
     # Indexes on columns added by a migration: created after it (an older database does not have them yet
     # when the schema is applied).
     db.execute("CREATE INDEX IF NOT EXISTS asset_series ON asset(series_id)")
     db.execute("CREATE INDEX IF NOT EXISTS asset_source ON asset(source)")
     db.commit()
+
+
+def _split_trait_models(db: sqlite3.Connection) -> None:
+    """One trait model per species, trait and identification model (0.7.0): the table is made again, since SQLite does not
+    change a primary key. The models already learnt are those of BioCLIP 2. One transaction: all or nothing."""
+    have = {r["name"] for r in db.execute("PRAGMA table_info(trait_model)")}
+    if "classifier" in have:
+        return
+    db.commit()
+    create = "CREATE TABLE trait_model (" + SCHEMA.split("CREATE TABLE IF NOT EXISTS trait_model (", 1)[1].split("\n);", 1)[0] + "\n)"
+    cols = [c for c in ("taxon_key", "trait", "n", "accuracy", "model", "fetched", "labels") if c in have]   # labels: 0.6.0
+    try:
+        db.execute("BEGIN IMMEDIATE")
+        db.execute("ALTER TABLE trait_model RENAME TO trait_model_old")
+        db.execute(create)
+        db.execute(f"INSERT INTO trait_model ({', '.join(cols)}) SELECT {', '.join(cols)} FROM trait_model_old")
+        db.execute("DROP TABLE trait_model_old")
+        db.commit()
+    except BaseException:
+        db.rollback()
+        raise
 
 
 def get_state(db: sqlite3.Connection, key: str, default: str | None = None) -> str | None:

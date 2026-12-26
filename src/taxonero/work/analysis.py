@@ -9,13 +9,13 @@ from concurrent.futures import ThreadPoolExecutor
 
 import httpx
 
-from .. import hardware, store
+from .. import classifiers, hardware, store
 from ..immich.client import OUTAGE_PHOTOS, is_missing, is_server_error, is_transient
 from ..pipeline import _contained, _iou, Analysis, Analyzer, Box, open_image
 from ..taxonomy import TAXON_VERSION, from_service, is_outage, to_json
 from ..autoconfirm import audit_pick, auto_threshold, blocked_groups, should_auto_confirm
 from ..curation import EXCLUDED, cand_json, candidate_filter, drop_unwanted, prune_pending
-from .common import ANALYZER_ID, Busy, DAILY, Interrupted, MAX_FAILURES, Unavailable, log
+from .common import Busy, DAILY, Interrupted, MAX_FAILURES, Unavailable, log
 
 # Candidates whose common names are fetched during analysis (shown in the review card).
 CANDIDATE_NAMES = 5
@@ -33,11 +33,11 @@ IMAGE_WAIT = DAILY
 NOT_READY_PHOTOS = 20
 
 
-def requeue(db: sqlite3.Connection, scope: str) -> int:
+def requeue(db: sqlite3.Connection, scope: str, classifier: str = classifiers.DEFAULT) -> int:
     """Put photos back in the analysis queue. failed: given up after failures; outdated: analysed
-    by another model version; all: all of them. Reviewed detections are kept."""
+    by another model or version than the one in use (classifier); all: all of them. Reviewed detections are kept."""
     where, args = {"failed": ("fail_count >= ?", (MAX_FAILURES,)),
-                   "outdated": ("analyzed_at IS NOT NULL AND analyzer IS NOT ?", (ANALYZER_ID,)),
+                   "outdated": ("analyzed_at IS NOT NULL AND analyzer IS NOT ?", (classifiers.get(classifier).analyzer_id,)),
                    "all": ("1", ())}[scope]
     # AI results still waiting for the geographic check: made again too (other model version, or failed). Before
     # the update, which resets fail_count.
@@ -85,8 +85,8 @@ class AnalysisPart:
             self._blocked_set, self._blocked_at = blocked_groups(self.db, self.s), now
         return self._blocked_set
 
-    def _prepare(self, asset_id: str, results: list[Analysis], threshold: float | None) -> list[tuple]:
-        """Rows to insert for an analysis. All network access (taxon records, candidate names) happens
+    def _prepare(self, asset_id: str, results: list[Analysis], threshold: float | None, classifier: str) -> list[tuple]:
+        """Rows to insert for an analysis made with this identification model. All network access (taxon records, candidate names) happens
         here, before writing: the write that follows is then a short, atomic transaction."""
         # Detections already reviewed (confirmed, rejected, deleted): a re-analysis does not create them twice.
         reviewed = [Box(r["x"], r["y"], r["w"], r["h"], 1.0, "animal") for r in self.db.execute(
@@ -128,7 +128,7 @@ class AnalysisPart:
                          "confirmed" if auto else "pending", "auto" if auto else None,
                          d.gbif_key, d.rank, d.confidence, d.margin, d.plausibility,
                          json.dumps(cands, ensure_ascii=False), json.dumps(out, ensure_ascii=False), int(audit),
-                         d.gbif_key, d.rank, d.confidence, a.frame_support, time.time()))
+                         d.gbif_key, d.rank, d.confidence, classifier, a.frame_support, time.time()))
             if not auto:
                 self._enrich_candidates(d.candidates[:CANDIDATE_NAMES])
         return rows
@@ -137,8 +137,8 @@ class AnalysisPart:
         self.db.executemany(
             "INSERT INTO detection (asset_id, x, y, w, h, det_score, box_label, detector, source, status, "
             "confirmed_by, taxon_key, taxon_rank, score, margin, plausibility, candidates, candidates_out, audit, "
-            "model_key, model_rank, model_conf, frame_support, created_at) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'auto', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", rows)
+            "model_key, model_rank, model_conf, classifier, frame_support, created_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'auto', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", rows)
         return len(rows)
 
     def _enrich_candidates(self, cands) -> None:
@@ -153,12 +153,13 @@ class AnalysisPart:
                 except Exception:
                     log.debug("names unavailable for %s", c.name, exc_info=True)
 
-    def _analyze_asset(self, asset_id: str, lat: float | None, lon: float | None) -> list[Analysis]:
+    def _analyze_asset(self, asset_id: str, lat: float | None, lon: float | None) -> tuple[list[Analysis], str]:
+        """(subjects found, identification model used)."""
         data = self.client_for(asset_id).thumbnail(asset_id, self.s.thumbnail_size)
         analyzer = self.analyzer
         out = analyzer.analyze(data, lat, lon, original=lambda: self.original(asset_id), fallback=self.s.full_image_fallback,
                                groups=self.s.groups)
-        return out
+        return out, classifiers.used_by(analyzer)
 
     def queue_sql(self, reachable: bool = True) -> tuple[str, tuple]:
         """Photos to analyse (SQL condition on asset, parameters): not missing, not given up, not skipped
@@ -225,7 +226,7 @@ class AnalysisPart:
             return 0
         analyzer = self.analyzer   # model loading before the timing and the batch choice
         # GPU: several photos per BioCLIP pass. CPU: one at a time (no gain from grouping).
-        chunk = hardware.batch_size(self._device, self.s.gpu_batch) if hasattr(analyzer, "analyze_many") else 1
+        chunk = hardware.batch_size(self._device, self.s.gpu_batch, classifiers.get(classifiers.used_by(analyzer)).gpu_batch) if hasattr(analyzer, "analyze_many") else 1
         if getattr(analyzer, "open_detector", None) is not None:   # OWLv2: half as many at once (memory)
             analyzer.open_detector.batch = max(1, chunk // 2)
         piped = hasattr(analyzer, "infer_many")
@@ -300,7 +301,7 @@ class AnalysisPart:
             for item in items:
                 self._analyze_group(analyzer, [item], threshold)
             return
-        self._save(items, batch, threshold)
+        self._save(items, batch, threshold, classifiers.used_by(analyzer))
 
     def _keep(self, analyzer, items: list[tuple], job, threshold: float | None = None,
               db: sqlite3.Connection | None = None) -> None:
@@ -345,11 +346,17 @@ class AnalysisPart:
             if self.progress["step"] == "geo":   # alongside the AI part, the file shown is the AI one
                 self.progress["current"] = r["file_name"]
             try:
-                batch = decider.decide_many([decider.unpack(r["data"])], self.s.groups)
+                inferred = decider.unpack(r["data"])
+                made_by = inferred[0].get("classifier") or classifiers.DEFAULT
+                if made_by != self.s.classifier_model:   # model changed since (CLASSIFIER_MODEL): the AI part is made again
+                    self.db.execute("DELETE FROM inferred WHERE asset_id = ?", (r["asset_id"],))
+                    self.db.commit()
+                    continue
+                batch = decider.decide_many([inferred], self.s.groups)
             except Exception as e:
                 self._failed(r["asset_id"], e)
                 continue
-            self._save([(r, None)], batch, threshold, geo=True)
+            self._save([(r, None)], batch, threshold, made_by, geo=True)
             if saved is not None:
                 saved.append(r["asset_id"])
         return len(rows)
@@ -379,19 +386,19 @@ class AnalysisPart:
             for item in items:
                 self._analyze_group(analyzer, [item], threshold)
             return
-        self._save(items, batch, threshold)
+        self._save(items, batch, threshold, classifiers.used_by(analyzer))
 
-    def _save(self, items: list[tuple], batch: list, threshold: float | None, geo: bool = False) -> None:
+    def _save(self, items: list[tuple], batch: list, threshold: float | None, classifier: str, geo: bool = False) -> None:
         t0 = time.perf_counter()
         for (r, _), results in zip(items, batch):
             aid = r["asset_id"]
             try:
-                new = self._prepare(aid, results, threshold)
+                new = self._prepare(aid, results, threshold, classifier)
                 # Re-analysis: replace the automatic detections still pending, never the reviewed ones.
                 self.db.execute("DELETE FROM detection WHERE asset_id = ? AND source = 'auto' AND status = 'pending'", (aid,))
                 self._insert(new)
                 self.db.execute("UPDATE asset SET analyzed_at = ?, analyzer = ?, fail_count = 0, last_error = NULL "
-                                "WHERE asset_id = ?", (time.time(), ANALYZER_ID, aid))
+                                "WHERE asset_id = ?", (time.time(), classifiers.get(classifier).analyzer_id, aid))
                 self.db.execute("DELETE FROM inferred WHERE asset_id = ?", (aid,))
                 self.db.commit()
             except Exception as e:
@@ -532,14 +539,14 @@ class AnalysisPart:
             if not r:
                 raise KeyError(asset_id)
             self.turn_raw_boxes(asset_id)   # reviewed boxes are compared with the new ones
-            results = self._analyze_asset(asset_id, r["lat"], r["lon"])
-            rows = self._prepare(asset_id, results, auto_threshold(self.db, self.s))
+            results, classifier = self._analyze_asset(asset_id, r["lat"], r["lon"])
+            rows = self._prepare(asset_id, results, auto_threshold(self.db, self.s), classifier)
             try:
                 self.db.execute("DELETE FROM detection WHERE asset_id = ? AND status = 'pending' AND source != 'manual'", (asset_id,))
                 self.db.execute("DELETE FROM inferred WHERE asset_id = ?", (asset_id,))
                 n = self._insert(rows)
                 self.db.execute("UPDATE asset SET analyzed_at = ?, analyzer = ?, fail_count = 0, last_error = NULL "
-                                "WHERE asset_id = ?", (time.time(), ANALYZER_ID, asset_id))
+                                "WHERE asset_id = ?", (time.time(), classifiers.get(classifier).analyzer_id, asset_id))
                 self.db.commit()
             except Exception:
                 self.db.rollback()
@@ -549,4 +556,4 @@ class AnalysisPart:
             self.cycle_lock.release()
 
     def requeue(self, scope: str) -> int:
-        return requeue(self.db, scope)
+        return requeue(self.db, scope, self.s.classifier_model)

@@ -84,7 +84,7 @@ def main() -> None:
     elif args.cmd == "reanalyze":
         print(f"{w.requeue(args.scope)} photo(s) put back in the analysis queue")
     elif args.cmd == "calibrate":
-        print(json.dumps(calibrate(w.db, s.auto_confirm_target_precision, s.auto_confirm_min_reviews), indent=2))
+        print(json.dumps(calibrate(w.db, s.auto_confirm_target_precision, s.auto_confirm_min_reviews, s.classifier_model), indent=2))
     elif args.cmd == "serve":
         import uvicorn
 

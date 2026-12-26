@@ -14,7 +14,7 @@ import httpx
 
 from taxonero import ranges, store
 from taxonero.taxonomy import RANKS, TAXON_VERSION
-from taxonero.worker import ANALYZER_ID
+from taxonero.classifiers import DEFAULT, get
 
 from fake_immich import draw_photo
 
@@ -115,7 +115,7 @@ def make_db(path: Path) -> None:
                 detect(a["id"], SPECIES[7][0], "pending", None, geotagged, (0.02, 0.6, 0.2, 0.3))
         if i < 12:
             store.record_written(db, "tag_asset", f"tag-{key}", a["id"], f"Nature/{taxon(key)['scientific_name']}")
-        db.execute("UPDATE asset SET analyzed_at = ?, analyzer = ? WHERE asset_id = ?", (now, ANALYZER_ID, a["id"]))
+        db.execute("UPDATE asset SET analyzed_at = ?, analyzer = ? WHERE asset_id = ?", (now, get(DEFAULT).analyzer_id, a["id"]))
         db.execute("INSERT INTO image_quality VALUES (?, ?)", (a["id"], 0.5 + i % 10 / 100))
     db.commit()
     db.execute("PRAGMA wal_checkpoint(TRUNCATE)")

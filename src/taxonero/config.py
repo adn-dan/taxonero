@@ -8,6 +8,7 @@ from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from . import __version__
+from .classifiers import SPECS
 
 
 class Settings(BaseSettings):
@@ -42,6 +43,9 @@ class Settings(BaseSettings):
     # auto (default): always on GPU, fallback on CPU; always: on every photo; fallback: only
     # when MegaDetector finds no animal. OPEN_DETECTOR=false disables OWLv2 in all cases.
     open_detector_mode: str = "auto"
+    # Identification model (classifiers.py): bioclip-2 (default) or bioclip-2.5-huge, more accurate, slower and larger.
+    # An update never changes it; the photos already analysed are analysed again only on request.
+    classifier_model: str = "bioclip-2"
     # GPU: photos analysed together (detectors and BioCLIP in batches). 0 (default): automatic, from the memory of
     # the GPU (hardware.auto_batch: ~8 for 12 GB), halved for the rest of the run if it ever runs out. Larger:
     # faster, more GPU memory. No effect on the CPU (one photo at a time, grouping gains nothing there).
@@ -147,6 +151,14 @@ class Settings(BaseSettings):
             raise ValueError(f"DEVICE: {' | '.join(DEVICES)}")
         return v
 
+    @field_validator("classifier_model")
+    @classmethod
+    def _check_classifier(cls, v: str) -> str:
+        v = v.strip().lower()
+        if v not in SPECS:
+            raise ValueError(f"CLASSIFIER_MODEL: {' | '.join(SPECS)}")
+        return v
+
     @field_validator("source")
     @classmethod
     def _check_source(cls, v: str) -> str:
@@ -210,12 +222,12 @@ def user_data_dir(app: str = "taxonero") -> Path:
 # device: from the dashboard, GPU (auto: GPU if there is one, otherwise CPU) or CPU. The finer
 # values (cuda, xpu, mps) are still possible in the environment.
 CHOICES = {"detection": ("auto", "manual"), "domestic_animals": ("skip", "keep"), "auto_confirm": ("rule", "calibrated", "fixed", "off"),
-           "device": ("auto", "cpu"),
+           "device": ("auto", "cpu"), "classifier_model": tuple(SPECS),
            "open_detector_mode": ("auto", "always", "fallback")}
 BOUNDS = {"auto_confirm_threshold": (0.5, 0.99), "auto_confirm_max_runner_up": (0.0, 0.3), "interval_minutes": (1, 1440),
           "auto_confirm_audit": (0.0, 0.5), "gpu_batch": (0, 64), "models_idle_minutes": (0, 1440)}
 GROUPS = ("animal", "plant", "fungus", "microbe")
-EDITABLE = ("detection", "detect_groups", "device", "open_detector_mode", "gpu_batch", "models_idle_minutes", "exclude_extinct", "hide_absent", "analyze_videos", "skip_people", "skip_raw_twins", "full_image_fallback", "domestic_animals", "auto_confirm", "auto_confirm_threshold",
+EDITABLE = ("detection", "detect_groups", "device", "classifier_model", "open_detector_mode", "gpu_batch", "models_idle_minutes", "exclude_extinct", "hide_absent", "analyze_videos", "skip_people", "skip_raw_twins", "full_image_fallback", "domestic_animals", "auto_confirm", "auto_confirm_threshold",
             "auto_confirm_max_runner_up", "auto_confirm_audit", "write_description", "analysis_window", "interval_minutes",
             "names_lang", "names_follow_ui", "scientific_names", "public_identify", "sex_detection", "stage_detection")
 WINDOW = re.compile(r"^$|^([01]\d|2[0-3]):[0-5]\d-([01]\d|2[0-3]):[0-5]\d$")

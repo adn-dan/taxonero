@@ -181,14 +181,14 @@ def open_mode(wanted: str, device: str) -> str:
 OOM_EVENTS = 0
 
 
-def auto_batch(device: str, memory_gb: float | None) -> int:
+def auto_batch(device: str, memory_gb: float | None, share: float = 1.0) -> int:
     """Photos per GPU pass, from its memory: about 2/3 of a photo per GB (8 for 12 GB, 16 for 24 GB, 4 for
-    6 GB), within 2..32; Apple GPU (memory shared with the system): 8; CPU: 1. Halved after each out-of-memory
-    event of the run."""
+    6 GB), within 2..32; Apple GPU (memory shared with the system): 8; CPU: 1. share: for a larger identification
+    model (Spec.gpu_batch). Halved after each out-of-memory event of the run."""
     if device == "cpu":
         return 1
     n = 8 if not memory_gb else max(2, min(32, int(memory_gb * 2 / 3)))
-    return max(1, n >> OOM_EVENTS)
+    return max(1, int(n * share) >> OOM_EVENTS)
 
 
 @cache
@@ -201,12 +201,32 @@ def gpu_memory_gb(device: str) -> float | None:
         return None
 
 
-def batch_size(device: str | None, setting: int) -> int:
+def batch_size(device: str | None, setting: int, share: float = 1.0) -> int:
     """Photos per pass on the device actually used: 1 on the CPU, otherwise the setting if given (>= 1), otherwise
     automatic from the memory of the GPU (auto_batch)."""
     if device in (None, "cpu"):
         return 1
-    return setting if setting > 0 else auto_batch(device, gpu_memory_gb(device))
+    return setting if setting > 0 else auto_batch(device, gpu_memory_gb(device), share)
+
+
+def memory_limit_gb() -> float | None:
+    """Memory this process may use: that of the container (cgroup), otherwise of the machine. None if unknown."""
+    found = []
+    for path in ("/sys/fs/cgroup/memory.max", "/sys/fs/cgroup/memory/memory.limit_in_bytes"):
+        try:
+            found.append(int(open(path).read()))
+        except (OSError, ValueError):   # no container, or "max"
+            pass
+    try:
+        import os
+        found.append(os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES"))
+    except (AttributeError, OSError, ValueError):   # Windows
+        try:
+            import psutil
+            found.append(psutil.virtual_memory().total)
+        except ImportError:
+            pass
+    return round(min(found) / 2 ** 30, 1) if found else None
 
 
 @cache

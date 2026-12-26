@@ -15,7 +15,7 @@ from pathlib import Path
 import httpx
 from PIL import Image
 
-from . import backbone, facts, hardware, ranges, series, store, traits, wiki
+from . import backbone, classifiers, facts, hardware, ranges, series, store, traits, wiki
 from .config import EDITABLE, Settings, apply_overrides
 from .immich.client import is_transient
 from .pipeline import Analyzer, Box, Classifier, crop, Detector, image_quality, open_image, OpenVocabDetector
@@ -27,7 +27,7 @@ from .work.backup import BackupPart
 from .work.sources import SourcesPart
 from .work.scan import ScanPart
 from .work.upright import UprightPart
-from .work.common import ANALYZER_ID, Busy, DAILY, Interrupted, MAX_FAILURES, Unavailable, log   # noqa: F401  (also imported from here)
+from .work.common import Busy, DAILY, Interrupted, MAX_FAILURES, Unavailable, log   # noqa: F401  (also imported from here)
 from .work.analysis import AnalysisPart, SKIPPED_NOT, IMAGE_WAIT, NOT_READY_PHOTOS, requeue   # noqa: F401  (also imported from here)
 
 # Facts of the taxa (facts.py) fetched ahead at each cycle, at most: each one is up to four GBIF or Wikidata requests.
@@ -70,21 +70,16 @@ def fetch_model(url: str, dest: Path, sha256: str = "", user_agent: str = "taxon
         tmp.unlink(missing_ok=True)
 
 
-# Largest file of each Hugging Face model (repository, file, repository type): present in the cache, the
-# model is downloaded. BioCLIP 2: model weights and species text embeddings (TreeOfLife-200M dataset).
-HF_FILES = [("imageomics/bioclip-2", "open_clip_model.safetensors", None),
-            ("imageomics/TreeOfLife-200M", "embeddings/txt_emb_species.npy", "dataset")]
-
-
 def models_on_disk(s: Settings) -> bool:
-    """Models already downloaded. Otherwise first use starts with a ~5 GB download, to be announced."""
+    """Models already downloaded. Otherwise first use starts with a download of several GB, to be announced."""
     from huggingface_hub import try_to_load_from_cache
 
     from .megadetector import VERSION
     if not (s.detector_path.exists() or (s.data_dir / "models" / f"{VERSION}.weights.pt").exists()):
         return False
-    files = HF_FILES + ([(s.open_detector_model, "model.safetensors", None)] if s.open_detector else [])
-    return all(isinstance(try_to_load_from_cache(r, f, repo_type=t), str) for r, f, t in files)
+    if s.open_detector and not isinstance(try_to_load_from_cache(s.open_detector_model, "model.safetensors"), str):
+        return False
+    return classifiers.on_disk(classifiers.get(s.classifier_model), s.data_dir)
 
 
 def fetch_models(s: Settings) -> None:
@@ -93,6 +88,10 @@ def fetch_models(s: Settings) -> None:
     import gc
 
     from .megadetector import weights
+    if s.db_path.exists():   # model chosen in the dashboard: an update does not download the other one again
+        db = store.connect(s.db_path)
+        apply_overrides(s, store.get_state(db, "settings"))
+        db.close()
     if models_on_disk(s):   # application update: nothing to download
         return
     if not s.detector_path.exists():
@@ -102,8 +101,8 @@ def fetch_models(s: Settings) -> None:
         print("OWLv2", flush=True)
         OpenVocabDetector(s.open_detector_model, device="cpu")
         gc.collect()
-    print("BioCLIP 2", flush=True)
-    Classifier(device="cpu")
+    print(classifiers.get(s.classifier_model).name, flush=True)
+    Classifier(device="cpu", model=s.classifier_model, data_dir=s.data_dir)
 
 
 # -- service -------------------------------------------------------------------
@@ -187,9 +186,14 @@ class Worker(BackupPart, SourcesPart, ScanPart, AnalysisPart, UprightPart):
             self.db.commit()
         if "names_follow_ui" not in s.model_fields_set:
             s.names_follow_ui = store.get_state(self.db, "names_follow_ui") == "1"
+        # Settings given by the environment: before anything assigns one (an assigned setting reads as given).
+        self.env_given = frozenset(s.model_fields_set)
         # Environment values (or defaults), then settings made from the dashboard on top.
         self.env_defaults = {k: getattr(s, k) for k in EDITABLE}
         apply_overrides(s, store.get_state(self.db, "settings"))
+        self._model_defaults()
+        # Change of identification model asked for in the dashboard (change_classifier): downloading, loading, error, or idle.
+        self.switch: dict = {"state": "idle"}
         # Immich connection: environment first, otherwise the one saved from the dashboard.
         self.env_immich = {"url": bool(s.immich_url), "key": bool(s.immich_api_key)}
         saved = json.loads(store.get_state(self.db, "immich") or "{}")
@@ -307,12 +311,24 @@ class Worker(BackupPart, SourcesPart, ScanPart, AnalysisPart, UprightPart):
                 log.info("compute: switching from %s to %s, models reloaded", self._device, device)
                 old, self._analyzer = self._device, None
                 hardware.release(old)
+            if self._analyzer is not None and self._device is not None and classifiers.used_by(self._analyzer) != self.s.classifier_model:
+                self._analyzer = None   # other identification model chosen
+                hardware.release(self._device)
             if self._analyzer is None:
                 log.info("compute: %s (%s), OWLv2 %s", hardware.WHY[why], device, ov_mode)
                 hardware.full_precision()
                 self._device = device
                 full = False
                 try:
+                    self._analyzer = self._load_models(device)
+                except classifiers.ModelFiles as e:
+                    if self.s.classifier_model == classifiers.DEFAULT or self.switch["state"] == "loading":   # change_classifier goes back itself
+                        raise
+                    # Files gone or damaged since: the analysis goes on with BioCLIP 2, said in Settings. The choice stays
+                    # saved, tried again at the next start.
+                    log.error("%s unusable, BioCLIP 2 used instead: %s", classifiers.get(self.s.classifier_model).name, e)
+                    self.switch = {"state": "error", "model": self.s.classifier_model, "code": e.code, "error": str(e)}
+                    self._use_classifier(classifiers.DEFAULT)
                     self._analyzer = self._load_models(device)
                 except Exception as e:
                     if not hardware.out_of_memory(e):
@@ -341,9 +357,25 @@ class Worker(BackupPart, SourcesPart, ScanPart, AnalysisPart, UprightPart):
         if self.s.open_detector:
             ov = OpenVocabDetector(self.s.open_detector_model, device=device,
                                    min_score=self.s.open_detector_min_score)
-        analyzer = Analyzer(det, Classifier(device=device), self.tx, open_detector=ov)
+        analyzer = Analyzer(det, Classifier(device=device, model=self.s.classifier_model, data_dir=self.s.data_dir), self.tx, open_detector=ov)
         analyzer.drop = candidate_filter(self.s, self.tx)
         return analyzer
+
+    # -- choice of the identification model -------------------------------------
+
+    def _model_defaults(self) -> None:
+        """Defaults measured with the model in use (Spec.defaults: auto-confirmation). What the environment or the user set
+        comes first, and is left alone."""
+        spec, saved = classifiers.get(self.s.classifier_model), json.loads(store.get_state(self.db, "settings") or "{}")
+        for k in {k for x in classifiers.SPECS.values() for k in x.defaults} - self.env_given:
+            self.env_defaults[k] = spec.defaults.get(k, type(self.s).model_fields[k].default)
+            if k not in saved:
+                setattr(self.s, k, self.env_defaults[k])
+
+    def _use_classifier(self, model_id: str) -> None:
+        self.s.classifier_model = model_id
+        self._model_defaults()
+        self._speed, self._last_done, self._blocked_at = [], 0.0, -1e9   # speed and reliability of the other model
 
     def unload_idle(self) -> bool:
         """Models unused for models_idle_minutes: removed from GPU memory, reloaded on the next request.
@@ -525,12 +557,13 @@ class Worker(BackupPart, SourcesPart, ScanPart, AnalysisPart, UprightPart):
             "open_detector": self.s.open_detector, "open_detector_model": self.s.open_detector_model,
             "open_mode": hardware.open_mode(self.s.open_detector_mode, hw["device"]),
             "original": self._original_ok.get(""),
-            "analyzer_id": ANALYZER_ID,
+            "analyzer_id": classifiers.get(self.s.classifier_model).analyzer_id,
             "taxonomy": {**self.backbone_state, "local": self.tx.local is not None},
             # Where the time goes: ms per photo for each stage (stages overlap, see analyze()).
             "stages": {k: round(sec / n * 1000) for k, (sec, n) in {**self._stages_kept, **getattr(self._analyzer, "timings", {}), **self._timings}.items() if n},
             # Photos per GPU pass actually used (automatic from its memory, unless set), None on the CPU.
-            "batch": hardware.batch_size(self._device or hw["device"], self.s.gpu_batch) if hw["device"] != "cpu" else None,
+            "batch": hardware.batch_size(self._device or hw["device"], self.s.gpu_batch,
+                                          classifiers.get(self.s.classifier_model).gpu_batch) if hw["device"] != "cpu" else None,
             "speed": median(sorted(self._speed)),           # whole analysis, or its AI part (two phases)
             "speed_geo": median(sorted(self._speed_geo)),   # geographic check, second phase
         }
@@ -706,10 +739,16 @@ class Worker(BackupPart, SourcesPart, ScanPart, AnalysisPart, UprightPart):
         """Sex or life stage of the confirmed animals (settings sex_detection, stage_detection): learn the model of
         the species that have none yet, then look at the detections of the species in which the trait shows. A
         bounded amount per cycle; the models are loaded only when there is something to do."""
-        learn = traits.to_learn(self.db, trait, TRAIT_MODELS_PER_CYCLE)
-        if not learn and not traits.to_tell(self.db, trait, 1):
+        spec = classifiers.get(self.s.classifier_model)
+        if not spec.traits:   # measured: not reliable enough with this model
             return None
-        embed = getattr(getattr(self.analyzer, "classifier", None), "embed", None)
+        learn = traits.to_learn(self.db, trait, TRAIT_MODELS_PER_CYCLE, spec.id)
+        if not learn and not traits.to_tell(self.db, trait, 1, spec.id):
+            return None
+        analyzer = self.analyzer
+        if classifiers.used_by(analyzer) != spec.id:   # fallen back on the other model while loading: at the next cycle
+            return None
+        embed = getattr(getattr(analyzer, "classifier", None), "embed", None)
         if embed is None:   # analyser without BioCLIP (provided from outside)
             return None
         out = {"learnt": 0, "usable": 0, "told": 0}
@@ -718,7 +757,7 @@ class Worker(BackupPart, SourcesPart, ScanPart, AnalysisPart, UprightPart):
             self._tick()
             t = store.load_taxon(self.db, key) or {}
             try:
-                got = traits.learn(self.tx, key, [t.get("scientific_name")], trait, embed, self._checkpoint)
+                got = traits.learn(self.tx, key, [t.get("scientific_name")], trait, embed, self._checkpoint, spec.id)
             except httpx.HTTPError as e:   # iNaturalist down or busy: the rest waits for the next cycle
                 self.db.rollback()
                 log.warning("%s model of %s not learnt, resumed at the next cycle: %s", trait, t.get("scientific_name") or key, str(e) or type(e).__name__)
@@ -727,7 +766,7 @@ class Worker(BackupPart, SourcesPart, ScanPart, AnalysisPart, UprightPart):
             out["usable"] += (got["accuracy"] or 0) >= traits.MIN_ACCURACY
             log.info("%s model of %s: %d photos (%s), accuracy %s", trait, t.get("scientific_name") or key, got["n"],
                      ", ".join(got["labels"]) or "none", "none" if got["accuracy"] is None else f"{got['accuracy']:.0%}")
-        todo = traits.to_tell(self.db, trait, TRAIT_PER_CYCLE)
+        todo = traits.to_tell(self.db, trait, TRAIT_PER_CYCLE, spec.id)
         self._step(trait, len(todo))
         models: dict = {}
         for i in range(0, len(todo), 16):
@@ -746,7 +785,7 @@ class Worker(BackupPart, SourcesPart, ScanPart, AnalysisPart, UprightPart):
                 continue
             for r, e in zip(rows, embed(crops)):
                 if r["taxon_key"] not in models:
-                    models[r["taxon_key"]] = traits.model(self.db, r["taxon_key"], trait)
+                    models[r["taxon_key"]] = traits.model(self.db, r["taxon_key"], trait, spec.id)
                 lean, margin = traits.guess(*models[r["taxon_key"]], e)
                 value = lean if margin >= traits.MIN_MARGIN else ""   # the leaning is kept all the same, shown as such
                 # Not what the user set meanwhile (dashboard), nor a detection reviewed again since the list was read.
@@ -855,7 +894,7 @@ class Worker(BackupPart, SourcesPart, ScanPart, AnalysisPart, UprightPart):
         if not ai_n and not geo_n:
             return
         if ai_n and self._analyzer is None:
-            # First launch: models downloaded (~5 GB) then loaded, possibly several minutes.
+            # First launch: models downloaded (several GB) then loaded, possibly several minutes.
             self._step("models")
             self._wait_models()
         deadline = time.monotonic() + self.s.analysis_max_minutes * 60

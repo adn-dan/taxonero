@@ -6,6 +6,7 @@ import json
 import math
 import sqlite3
 
+from . import classifiers
 from .config import Settings
 from .pipeline import AMBIGUOUS_WITH_DOMESTIC, SAME_NAME_AS_DOMESTIC, Analysis, Box
 
@@ -17,14 +18,20 @@ def wilson_lower(ok: int, n: int, z: float = 1.64) -> float:
     return (p + z * z / (2 * n) - z * math.sqrt(p * (1 - p) / n + z * z / (4 * n * n))) / (1 + z * z / n)
 
 
-def calibrate(db: sqlite3.Connection, target: float, min_reviews: int) -> dict:
-    """Minimum threshold such that the precision of the model proposals, measured on your reviews,
-    reaches the target (lower Wilson bound at 95 % one-sided, so as not to get carried away on few cases)."""
+# Detections proposed by a given model (parameter: its identifier): the confidence of one says nothing of the other's.
+BY_MODEL = f"coalesce(classifier, '{classifiers.DEFAULT}') = ?"
+
+
+def calibrate(db: sqlite3.Connection, target: float, min_reviews: int, classifier: str = classifiers.DEFAULT) -> dict:
+    """Minimum threshold such that the precision of the model proposals, measured on your reviews of the proposals of
+    this model, reaches the target (lower Wilson bound at 95 % one-sided, so as not to get carried away on few cases)."""
     rows = db.execute(
         "SELECT model_conf, model_key, taxon_key, status FROM detection "
-        "WHERE confirmed_by = 'user' AND status != 'deleted' AND model_key IS NOT NULL AND model_rank = 'species'").fetchall()
+        "WHERE confirmed_by = 'user' AND status != 'deleted' AND model_key IS NOT NULL AND model_rank = 'species' "
+        f"AND {BY_MODEL}", (classifier,)).fetchall()
     n = len(rows)
-    audits = db.execute("SELECT count(*) FROM detection WHERE audit = 1 AND confirmed_by = 'user'").fetchone()[0]
+    audits = db.execute("SELECT count(*) FROM detection WHERE audit = 1 AND confirmed_by = 'user' AND "
+                        + BY_MODEL, (classifier,)).fetchone()[0]
     out = {"reviews": n, "min_reviews": min_reviews, "threshold": None, "precision": None, "coverage": None,
            "audits": audits}
     if n < min_reviews:
@@ -45,7 +52,7 @@ def auto_threshold(db: sqlite3.Connection, s: Settings) -> float | None:
         return None
     if s.auto_confirm == "fixed":
         return s.auto_confirm_threshold
-    calibrated = calibrate(db, s.auto_confirm_target_precision, s.auto_confirm_min_reviews)["threshold"]
+    calibrated = calibrate(db, s.auto_confirm_target_precision, s.auto_confirm_min_reviews, s.classifier_model)["threshold"]
     if s.auto_confirm == "calibrated":
         return calibrated
     # 'rule': measured on the dev set, 0.85 + green badge + no credible runner-up gives
@@ -55,9 +62,8 @@ def auto_threshold(db: sqlite3.Connection, s: Settings) -> float | None:
 
 # Reliability per group: the confidence rule is not enough for groups where the model is often wrong
 # with confidence. Without reviews, the groups measured as weak on the dev set (spiders 0/3, fish
-# 1/3) are never auto-confirmed; from GROUP_MIN_REVIEWS reviews of a group (proposals above
+# 1/3; Spec.weak_groups) are never auto-confirmed; from GROUP_MIN_REVIEWS reviews of a group (proposals above
 # the threshold), they decide: precision at least equal to AUTO_CONFIRM_TARGET_PRECISION.
-WEAK_GROUPS = ("arachnida", "pisces")
 GROUP_MIN_REVIEWS = 10
 _FISH = {"Actinopterygii", "Chondrichthyes", "Elasmobranchii", "Holocephali", "Sarcopterygii", "Dipneusti", "Actinistia",
          "Myxini", "Petromyzonti", "Cephalaspidomorphi"}
@@ -78,13 +84,14 @@ def group_of(lineage: dict | None) -> str | None:
 
 
 def group_reliability(db: sqlite3.Connection, s: Settings) -> dict[str, dict]:
-    """Per group: reviews of the model proposals above the threshold, correct ones, and auto-confirmation
+    """Per group: reviews of the proposals of the model in use above the threshold, correct ones, and auto-confirmation
     allowed or not."""
     rows = db.execute(
         "SELECT d.model_key, d.taxon_key, d.status, t.data FROM detection d LEFT JOIN taxon t ON t.gbif_key = d.model_key "
         "WHERE d.confirmed_by = 'user' AND d.status != 'deleted' AND d.model_key IS NOT NULL AND d.model_rank = 'species' "
-        "AND d.model_conf >= ?", (s.auto_confirm_threshold,)).fetchall()
-    stats: dict[str, list[int]] = {g: [0, 0] for g in WEAK_GROUPS}
+        f"AND d.model_conf >= ? AND {BY_MODEL}", (s.auto_confirm_threshold, s.classifier_model)).fetchall()
+    weak = classifiers.get(s.classifier_model).weak_groups
+    stats: dict[str, list[int]] = {g: [0, 0] for g in weak}
     for r in rows:
         g = group_of(json.loads(r["data"]).get("lineage") if r["data"] else None)
         if g:
@@ -93,7 +100,7 @@ def group_reliability(db: sqlite3.Connection, s: Settings) -> dict[str, dict]:
             n_ok[1] += r["status"] == "confirmed" and r["taxon_key"] == r["model_key"]
     out = {}
     for g, (n, ok) in stats.items():
-        auto = ok / n >= s.auto_confirm_target_precision if n >= GROUP_MIN_REVIEWS else g not in WEAK_GROUPS
+        auto = ok / n >= s.auto_confirm_target_precision if n >= GROUP_MIN_REVIEWS else g not in weak
         out[g] = {"reviews": n, "ok": ok, "auto": auto, "measured": n >= GROUP_MIN_REVIEWS}
     return out
 

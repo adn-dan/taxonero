@@ -13,7 +13,7 @@ from fastapi import Depends, HTTPException, Query
 from fastapi.responses import Response
 from pydantic import BaseModel
 
-from .. import series, store, traits
+from .. import classifiers, series, store, traits
 from ..autoconfirm import auto_threshold
 from ..curation import DETECTION_GROUP, EXCLUDED, cand_json, relocate
 from ..immich.client import is_missing
@@ -313,26 +313,29 @@ def register(app, c) -> None:
         if crop_side(image, box, 0.05) < SMALL_CROP_PX:   # small subject: crop from the original
             image = load_original(lambda: original(asset_id), image) or image
         with lock:
-            cands = w.analyzer.classifier.classify([crop(image, box, margin=0.05)])[0]
+            analyzer = w.analyzer
+            cands = analyzer.classifier.classify([crop(image, box, margin=0.05)])[0]
+        classifier = classifiers.used_by(analyzer)
         excluded: list = []
         ranked = rerank(cands, tx, a["lat"], a["lon"], drop=drop, excluded=excluded, tolerant=True)
-        d = decide(ranked, tx, tolerant=True)
+        spec = classifiers.get(classifier)
+        d = decide(ranked, tx, spec.species_threshold, spec.higher_threshold, tolerant=True)
         if d.gbif_key:
             ensure_taxon(d.gbif_key, d.name)
         cj = [cand_json(c) for c in ranked[:8] if c.name not in EXCLUDED]
         out = [cand_json(c) for c in excluded[:8] if c.name not in EXCLUDED]
-        return box, d, json.dumps(cj, ensure_ascii=False), json.dumps(out, ensure_ascii=False)
+        return box, d, json.dumps(cj, ensure_ascii=False), json.dumps(out, ensure_ascii=False), classifier
 
     @app.post("/api/assets/{asset_id}/boxes", dependencies=[Depends(auth)])
     def add_box(asset_id: str, b: BoxIn):
         """Box drawn by hand: identification of the crop, detection awaiting review."""
-        box, d, cj, out = identify(asset_id, b)
+        box, d, cj, out, classifier = identify(asset_id, b)
         db.execute(
             "INSERT INTO detection (asset_id, x, y, w, h, det_score, box_label, detector, source, status, taxon_key, "
-            "taxon_rank, score, margin, plausibility, candidates, candidates_out, model_key, model_rank, model_conf, created_at) "
-            "VALUES (?, ?, ?, ?, ?, 1.0, 'manual', 'manual', 'manual', 'pending', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "taxon_rank, score, margin, plausibility, candidates, candidates_out, model_key, model_rank, model_conf, classifier, created_at) "
+            "VALUES (?, ?, ?, ?, ?, 1.0, 'manual', 'manual', 'manual', 'pending', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (asset_id, box.x, box.y, box.w, box.h, d.gbif_key, d.rank, d.confidence, d.margin, d.plausibility,
-             cj, out, d.gbif_key, d.rank, d.confidence, time.time()))
+             cj, out, d.gbif_key, d.rank, d.confidence, classifier, time.time()))
         db.commit()
         return asset_json(asset_id)
 
@@ -358,20 +361,25 @@ def register(app, c) -> None:
     def reframe(det_id: int, b: BoxIn):
         """Reframe a detection (automatic or manual): new box, new identification.
         A species already confirmed by the user is kept; only the candidates are recomputed."""
-        row = db.execute("SELECT asset_id, status, confirmed_by FROM detection WHERE id = ?", (det_id,)).fetchone()
+        row = db.execute("SELECT asset_id, status, confirmed_by, classifier FROM detection WHERE id = ?", (det_id,)).fetchone()
         if not row:
             raise HTTPException(404)
-        box, d, cj, out = identify(row["asset_id"], b)
+        box, d, cj, out, classifier = identify(row["asset_id"], b)
         keep = row["status"] == "confirmed" and row["confirmed_by"] == "user"
         # frame_support cleared: the new box is identified on the crop alone. Sex and stage told by the models on the
         # old frame are forgotten (told again at the next cycle); what was set by hand stays.
         forget = "".join(f", {t} = CASE WHEN {t}_by = 'user' THEN {t} END, {t}_by = CASE WHEN {t}_by = 'user' THEN 'user' END, "
                          f"{t}_auto = NULL, {t}_score = NULL, {t}_key = NULL" for t in traits.TRAITS)
+        # Other model than the one of the first proposal: the proposal kept for calibration is now this one's (the confidence
+        # of one model is never counted for the other).
+        other = classifier != (row["classifier"] or classifiers.DEFAULT)
         db.execute("UPDATE detection SET x = ?, y = ?, w = ?, h = ?, candidates = ?, candidates_out = ?, margin = ?, plausibility = ?, "
                    "frame_support = NULL, smoothed = NULL, presmooth = NULL" + forget
+                   + (", classifier = ?, model_key = ?, model_rank = ?, model_conf = ?" if other else "")
                    + ("" if keep else ", taxon_key = ?, taxon_rank = ?, score = ?, status = 'pending', confirmed_by = NULL")
                    + " WHERE id = ?",
                    (box.x, box.y, box.w, box.h, cj, out, d.margin, d.plausibility)
+                   + ((classifier, d.gbif_key, d.rank, d.confidence) if other else ())
                    + (() if keep else (d.gbif_key, d.rank, d.confidence)) + (det_id,))
         db.commit()
         return asset_json(row["asset_id"])

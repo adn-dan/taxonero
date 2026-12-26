@@ -23,6 +23,7 @@ import numpy as np
 from PIL import Image
 
 from . import refphotos
+from .classifiers import DEFAULT
 from .taxonomy import Taxonomy
 
 log = logging.getLogger(__name__)
@@ -99,16 +100,11 @@ def confidence(margin: float) -> float:
     return float(1 / (1 + np.exp(-CALIBRATION * margin)))
 
 
-def ensure_schema(db: sqlite3.Connection) -> None:
-    db.execute("CREATE TABLE IF NOT EXISTS trait_model (taxon_key INTEGER NOT NULL, trait TEXT NOT NULL, n INTEGER NOT NULL, "
-               "accuracy REAL, model BLOB, fetched REAL NOT NULL, labels TEXT, PRIMARY KEY (taxon_key, trait))")
-    if "labels" not in {r[1] for r in db.execute("PRAGMA table_info(trait_model)")}:
-        db.execute("ALTER TABLE trait_model ADD COLUMN labels TEXT")
-
-
-def model(db: sqlite3.Connection, taxon_key: int, trait: str) -> tuple[np.ndarray, tuple] | None:
-    """(model, its labels) of a species, when it is reliable enough to be used."""
-    row = db.execute("SELECT accuracy, model, labels FROM trait_model WHERE taxon_key = ? AND trait = ?", (taxon_key, trait)).fetchone()
+def model(db: sqlite3.Connection, taxon_key: int, trait: str, classifier: str = DEFAULT) -> tuple[np.ndarray, tuple] | None:
+    """(model, its labels) of a species, when it is reliable enough to be used. classifier: identification model whose
+    embeddings it reads (those of another one have neither the same meaning nor the same size)."""
+    row = db.execute("SELECT accuracy, model, labels FROM trait_model WHERE taxon_key = ? AND trait = ? AND classifier = ?",
+                     (taxon_key, trait, classifier)).fetchone()
     if not row or row[1] is None or (row[0] or 0) < MIN_ACCURACY:
         return None
     labels = tuple(json.loads(row[2])) if row[2] else LABELS[trait]
@@ -154,42 +150,39 @@ def examples(tx: Taxonomy, inat_id: int, trait: str, embed: Callable[[list[Image
     return (np.concatenate(X) if X else np.zeros((0, 1))), np.array(y, dtype=int), labels
 
 
-def learn(tx: Taxonomy, taxon_key: int, names: list[str], trait: str, embed, tick=None) -> dict:
+def learn(tx: Taxonomy, taxon_key: int, names: list[str], trait: str, embed, tick=None, classifier: str = DEFAULT) -> dict:
     """Learn the model of a species and store it, usable or not (a species in which nothing shows is not asked again;
     one without enough annotated photos is, after RETRY_AFTER). Network failures go up to the caller: nothing is
     stored, the species is tried again at the next cycle (a photo that fails alone is only skipped)."""
-    ensure_schema(tx.db)
     taxon = refphotos.inat_taxon(tx, names)
     X, y, labels = examples(tx, taxon["id"], trait, embed, tick) if taxon else (np.zeros((0, 1)), np.array([], dtype=int), [])
     out: dict = {"n": len(y), "accuracy": None, "model": None, "labels": labels}
     if len(labels) >= 2 and (trait != SEX or len(labels) == len(LABELS[SEX])):
         out["accuracy"] = accuracy(X, y, len(labels))
         out["model"] = fit(X, y, len(labels)).tobytes()
-    tx.db.execute("INSERT OR REPLACE INTO trait_model (taxon_key, trait, n, accuracy, model, fetched, labels) VALUES (?, ?, ?, ?, ?, ?, ?)",
-                  (taxon_key, trait, out["n"], out["accuracy"], out["model"], time.time(), json.dumps(labels)))
+    tx.db.execute("INSERT OR REPLACE INTO trait_model (taxon_key, trait, n, accuracy, model, fetched, labels, classifier) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                  (taxon_key, trait, out["n"], out["accuracy"], out["model"], time.time(), json.dumps(labels), classifier))
     tx.db.commit()
     return out
 
 
-def to_learn(db: sqlite3.Connection, trait: str, limit: int) -> list[int]:
+def to_learn(db: sqlite3.Connection, trait: str, limit: int, classifier: str = DEFAULT) -> list[int]:
     """Animal species with confirmed photos and no model yet, the most photographed first."""
-    ensure_schema(db)
     return [r[0] for r in db.execute(
         "SELECT d.taxon_key FROM detection d JOIN taxon t ON t.gbif_key = d.taxon_key "
-        "LEFT JOIN trait_model m ON m.taxon_key = d.taxon_key AND m.trait = ? "
+        "LEFT JOIN trait_model m ON m.taxon_key = d.taxon_key AND m.trait = ? AND m.classifier = ? "
         "WHERE d.status = 'confirmed' AND d.taxon_rank = 'species' AND json_extract(t.data, '$.lineage.kingdom') = 'Animalia' "
         "AND (m.taxon_key IS NULL OR (m.model IS NULL AND m.fetched < ?)) "
-        "GROUP BY d.taxon_key ORDER BY count(*) DESC LIMIT ?", (trait, time.time() - RETRY_AFTER, limit))]
+        "GROUP BY d.taxon_key ORDER BY count(*) DESC LIMIT ?", (trait, classifier, time.time() - RETRY_AFTER, limit))]
 
 
-def to_tell(db: sqlite3.Connection, trait: str, limit: int) -> list[sqlite3.Row]:
+def to_tell(db: sqlite3.Connection, trait: str, limit: int, classifier: str = DEFAULT) -> list[sqlite3.Row]:
     """Confirmed detections of a species with a reliable model, not looked at yet for this trait (or looked at for
     another species, before a correction). What the user set by hand is never touched."""
     assert trait in TRAITS   # column prefix
-    ensure_schema(db)
     return db.execute(
         "SELECT d.id, d.asset_id, d.taxon_key, d.x, d.y, d.w, d.h, d.box_label FROM detection d "
-        "JOIN trait_model m ON m.taxon_key = d.taxon_key AND m.trait = ? AND m.model IS NOT NULL AND m.accuracy >= ? "
+        "JOIN trait_model m ON m.taxon_key = d.taxon_key AND m.trait = ? AND m.classifier = ? AND m.model IS NOT NULL AND m.accuracy >= ? "
         "JOIN asset a ON a.asset_id = d.asset_id AND a.missing_at IS NULL "
         f"WHERE d.status = 'confirmed' AND d.taxon_rank = 'species' AND coalesce(d.{trait}_by, '') != 'user' "
-        f"AND (d.{trait}_by IS NULL OR d.{trait}_key IS NOT d.taxon_key) ORDER BY d.asset_id LIMIT ?", (trait, MIN_ACCURACY, limit)).fetchall()
+        f"AND (d.{trait}_by IS NULL OR d.{trait}_key IS NOT d.taxon_key) ORDER BY d.asset_id LIMIT ?", (trait, classifier, MIN_ACCURACY, limit)).fetchall()

@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 
+from taxonero import store
 from taxonero.immich.contract import check_spec
 from taxonero.pipeline import Box, Candidate, _nms, decide, rerank
 from taxonero.sync import BLOCK_END, BLOCK_START, merge_description, tag_value
@@ -3883,7 +3884,6 @@ def test_exiftool_processes_closed_at_exit(tmp_path):
 def test_sex_model_tells_a_visible_difference_only():
     """Per-species model (traits.py): two groups of embeddings that differ are told apart, on photos left out of the
     learning; groups that do not differ give an accuracy near chance, and such a model is never used."""
-    import sqlite3
     import numpy as np
     from taxonero import traits
     rng = np.random.default_rng(1)
@@ -3903,20 +3903,17 @@ def test_sex_model_tells_a_visible_difference_only():
     assert m3.shape == (3, 33) and traits.accuracy(three, y3, 3) >= 0.95 and traits.accuracy(noise, y3, 3) < 0.6
     assert [traits.tell(m3, ("adult", "juvenile", "larva"), three[i])[0] for i in (0, 20, 40)] == ["adult", "juvenile", "larva"]
     assert 0.95 < traits.confidence(traits.MIN_MARGIN) < traits.confidence(1.0) < 1
-    db = sqlite3.connect(":memory:")
-    traits.ensure_schema(db)
-    db.execute("INSERT INTO trait_model VALUES (1, 'sex', 60, 0.97, ?, 0, NULL), (2, 'sex', 60, 0.6, ?, 0, NULL), (3, 'sex', 4, NULL, NULL, 0, NULL), "
+    db = store.connect(":memory:")
+    db.execute("INSERT INTO trait_model (taxon_key, trait, n, accuracy, model, fetched, labels) VALUES (1, 'sex', 60, 0.97, ?, 0, NULL), (2, 'sex', 60, 0.6, ?, 0, NULL), (3, 'sex', 4, NULL, NULL, 0, NULL), "
                "(1, 'stage', 60, 0.95, ?, 0, '[\"adult\", \"juvenile\", \"larva\"]')", (m.tobytes(), m.tobytes(), m3.tobytes()))
     model = lambda key, trait="sex": traits.model(db, key, trait)
     assert model(1)[1] == sexes and model(2) is None and model(3) is None and model(4) is None
     assert model(1, "stage")[0].shape == (3, 33) and model(1, "stage")[1] == ("adult", "juvenile", "larva") and model(2, "stage") is None
-    # Table of an earlier version, without the labels: the column is added.
-    old = sqlite3.connect(":memory:")
-    old.execute("CREATE TABLE trait_model (taxon_key INTEGER NOT NULL, trait TEXT NOT NULL, n INTEGER NOT NULL, accuracy REAL, model BLOB, "
-                "fetched REAL NOT NULL, PRIMARY KEY (taxon_key, trait))")
-    old.execute("INSERT INTO trait_model VALUES (1, 'sex', 60, 0.97, ?, 0)", (m.tobytes(),))
-    traits.ensure_schema(old)
-    assert traits.model(old, 1, "sex")[1] == sexes
+    # Another identification model reads other embeddings: nothing learnt for it yet, and its rows live beside.
+    assert traits.model(db, 1, "sex", "bioclip-2.5-huge") is None
+    db.execute("INSERT INTO trait_model (taxon_key, trait, n, accuracy, model, fetched, classifier) VALUES (1, 'sex', 60, 0.97, ?, 0, 'bioclip-2.5-huge')",
+               (m[:, :9].tobytes() if m.ndim > 1 else m[:9].tobytes(),))
+    assert traits.model(db, 1, "sex", "bioclip-2.5-huge")[0].size != model(1)[0].size
 
 
 def test_cycle_learns_and_tells_the_sex(tmp_path, monkeypatch):
@@ -5127,3 +5124,81 @@ def test_not_enough_disk_is_said_before_downloading(tmp_path, monkeypatch):
     assert e.value.code == "disk"
 
 
+def test_each_model_has_its_own_calibration(tmp_path):
+    """The reviews of the proposals of one model say nothing of the other's confidence. A detection without a model comes
+    from BioCLIP 2, the only one before 0.7.0."""
+    from taxonero import store
+    from taxonero.autoconfirm import calibrate, group_reliability
+    from taxonero.config import Settings
+    db = store.connect(tmp_path / "t.sqlite")
+    db.execute("INSERT INTO taxon (gbif_key, data) VALUES (1, ?)",
+               (json.dumps({"lineage": {"kingdom": "Animalia", "class": "Insecta"}}),))
+    db.execute("INSERT INTO asset (asset_id) VALUES ('a')")
+    for model, right in ((None, 1), ("bioclip-2.5-huge", 0)):
+        db.executemany("INSERT INTO detection (asset_id, x, y, w, h, source, status, confirmed_by, taxon_key, model_key, model_rank, model_conf, classifier, created_at) "
+                       "VALUES ('a', 0, 0, 1, 1, 'auto', 'confirmed', 'user', ?, 1, 'species', .95, ?, 0)", [(1 if right else 2, model)] * 200)
+    old, new = calibrate(db, .98, 100), calibrate(db, .98, 100, "bioclip-2.5-huge")
+    assert (old["reviews"], old["threshold"]) == (200, .5) and (new["reviews"], new["threshold"]) == (200, None)
+    groups = lambda m: group_reliability(db, Settings(data_dir=tmp_path, classifier_model=m))["insecta"]
+    assert groups("bioclip-2")["auto"] and not groups("bioclip-2.5-huge")["auto"]
+
+
+def test_0_6_1_trait_models_are_kept_as_those_of_bioclip_2(tmp_path):
+    import sqlite3
+    from taxonero import store, traits
+    path = tmp_path / "t.sqlite"
+    store.connect(path).close()
+    db = sqlite3.connect(path)
+    db.executescript("DROP TABLE trait_model; CREATE TABLE trait_model (taxon_key INTEGER NOT NULL, trait TEXT NOT NULL, n INTEGER NOT NULL, "
+                     "accuracy REAL, model BLOB, fetched REAL NOT NULL, labels TEXT, PRIMARY KEY (taxon_key, trait));")
+    db.execute("INSERT INTO trait_model VALUES (1, 'sex', 60, .97, ?, 5, NULL)", (bytes(4 * 9),))
+    db.commit()
+    db.close()
+    for _ in range(2):   # opened again: nothing changes
+        db = store.connect(path)
+        assert [tuple(r) for r in db.execute("SELECT taxon_key, trait, n, accuracy, length(model), fetched, classifier FROM trait_model")] == \
+            [(1, "sex", 60, .97, 36, 5, "bioclip-2")]
+        assert traits.model(db, 1, "sex") and traits.model(db, 1, "sex", "bioclip-2.5-huge") is None
+        db.close()
+
+
+def test_frame_drawn_again_takes_the_model_in_use(tmp_path):
+    """Frame changed on a detection of the other model: the proposal kept for calibration becomes the one of the model in
+    use, with its name; a detection of the same model keeps its first proposal."""
+    from types import SimpleNamespace
+    from taxonero.pipeline import Candidate
+    s, w = _local_worker(tmp_path)
+    w.run_once()
+    s.classifier_model = "bioclip-2.5-huge"
+    clf = SimpleNamespace(id="bioclip-2.5-huge", classify=lambda ims: [[Candidate("Aus novus", .9, {"kingdom": "Animalia"})] for _ in ims])
+    w._analyzer = SimpleNamespace(classifier=clf, timings={})
+    aid = w.db.execute("SELECT asset_id FROM asset").fetchone()[0]
+    for i, model in enumerate((None, "bioclip-2.5-huge")):
+        w.db.execute("INSERT INTO detection (id, asset_id, x, y, w, h, source, status, confirmed_by, taxon_key, model_conf, model_rank, classifier, created_at) "
+                     "VALUES (?, ?, .1, .1, .2, .2, 'auto', 'confirmed', 'user', 5, .33, 'species', ?, 0)", (i + 1, aid, model))
+    w.db.commit()
+    w.tx.match = lambda *a, **k: None
+    w.tx.prefetch_candidates = lambda *a, **k: None
+    with _web(s, w) as web:
+        for i in (1, 2):
+            r = web.put(f"/api/detections/{i}/box", json={"x": .3, "y": .3, "w": .3, "h": .3})
+            assert r.status_code == 200, r.text
+    rows = [tuple(r) for r in w.db.execute("SELECT status, taxon_key, model_conf, classifier FROM detection ORDER BY id")]
+    assert rows[0][:2] == rows[1][:2] == ("confirmed", 5) and rows[0][3] == rows[1][3] == "bioclip-2.5-huge"
+    assert rows[0][2] != .33 and rows[1][2] == .33
+
+
+def test_desktop_update_downloads_the_chosen_model_only(tmp_path, monkeypatch):
+    from taxonero import store, worker
+    from taxonero.config import Settings
+    s = Settings(data_dir=tmp_path)
+    db = store.connect(s.db_path)
+    store.set_state(db, "settings", json.dumps({"classifier_model": "bioclip-2.5-huge"}))
+    db.close()
+    asked = []
+    monkeypatch.setattr(worker, "models_on_disk", lambda s: False)
+    monkeypatch.setattr("taxonero.megadetector.weights", lambda *a: None)
+    monkeypatch.setattr(worker, "OpenVocabDetector", lambda *a, **k: None)
+    monkeypatch.setattr(worker, "Classifier", lambda **k: asked.append(k["model"]))
+    worker.fetch_models(s)
+    assert asked == ["bioclip-2.5-huge"]

@@ -221,7 +221,7 @@ def create_app(s: Settings, worker: Worker | None = None, token: str | None = No
             "detections": counts,
             "auto_confirm": s.auto_confirm,
             "threshold": auto_threshold(db, s),
-            "calibration": calibrate(db, s.auto_confirm_target_precision, s.auto_confirm_min_reviews),
+            "calibration": calibrate(db, s.auto_confirm_target_precision, s.auto_confirm_min_reviews, s.classifier_model),
             "groups": group_reliability(db, s),
             "last_run": json.loads(store.get_state(db, "last_run") or "null"),
             "immich_url": public_immich(),

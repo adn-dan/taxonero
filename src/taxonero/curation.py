@@ -4,7 +4,7 @@ changes (excluded candidates, unticked groups, new position), without a new mode
 import json
 import sqlite3
 
-from . import store
+from . import classifiers, store
 from .config import Settings
 from .pipeline import ALL_GROUPS, MICROBE_KINGDOMS, VISIBLE_PHYLUM, Candidate, decide, renormalize, rerank
 from .taxonomy import Taxonomy, to_json
@@ -39,6 +39,12 @@ UPDATE_DECISION = ("UPDATE detection SET frame_support = CASE WHEN taxon_key IS 
                    "smoothed = NULL, presmooth = NULL WHERE id = ?8")
 
 
+def decide_again(cands: list[Candidate], tx: Taxonomy, classifier: str | None):
+    """Decision from saved candidates, with the thresholds of the model that proposed them."""
+    spec = classifiers.get(classifier)
+    return decide(cands, tx, spec.species_threshold, spec.higher_threshold)
+
+
 def drop_unwanted(db: sqlite3.Connection, s: Settings) -> int:
     """Automatic detections still awaiting review that the settings now exclude: all of them in manual detection,
     those of the unticked groups otherwise. Reviewed detections (confirmed, rejected) stay. No commit."""
@@ -67,7 +73,7 @@ def prune_pending(db: sqlite3.Connection, tx: Taxonomy, s: Settings, checkpoint=
     Reviewed detections do not move. checkpoint: called before each detection, during the computation (nothing
     is written yet), to stop the cycle (worker._checkpoint)."""
     drop, n = candidate_filter(s, tx), 0
-    rows = db.execute("SELECT id, candidates, candidates_out FROM detection "
+    rows = db.execute("SELECT id, candidates, candidates_out, classifier FROM detection "
                       "WHERE status = 'pending' AND candidates IS NOT NULL").fetchall()
     updates = []
     for r in rows:
@@ -80,7 +86,7 @@ def prune_pending(db: sqlite3.Connection, tx: Taxonomy, s: Settings, checkpoint=
             continue
         kept = renormalize([c for c, k in zip(everything, keep) if k])
         gone = sorted((c for c, k in zip(everything, keep) if not k), key=lambda c: -c.prior)
-        d = decide(kept, tx)
+        d = decide_again(kept, tx, r["classifier"])
         updates.append((d.gbif_key, d.rank, d.confidence, d.margin, d.plausibility,
                         json.dumps([cand_json(c) for c in kept], ensure_ascii=False),
                         json.dumps([cand_json(c) for c in gone], ensure_ascii=False), r["id"]))
@@ -104,7 +110,7 @@ def relocate(db: sqlite3.Connection, tx: Taxonomy, s: Settings, asset_ids: list[
         a = db.execute("SELECT lat, lon FROM asset WHERE asset_id = ?", (aid,)).fetchone()
         if not a:
             continue
-        for r in db.execute("SELECT id, candidates, candidates_out, box_label, detector FROM detection "
+        for r in db.execute("SELECT id, candidates, candidates_out, box_label, detector, classifier FROM detection "
                             "WHERE asset_id = ? AND status = 'pending' AND candidates IS NOT NULL", (aid,)).fetchall():
             raw = [Candidate(c["name"], c.get("model_score") or c.get("p0") or 0.0, dict(c.get("lineage") or {}))
                    for c in json.loads(r["candidates"]) + json.loads(r["candidates_out"] or "[]")]
@@ -113,7 +119,7 @@ def relocate(db: sqlite3.Connection, tx: Taxonomy, s: Settings, asset_ids: list[
             excluded: list[Candidate] = []
             hint = BOX_KINGDOM.get(r["box_label"]) if r["detector"] == "owl" else None
             ranked = rerank(raw, tx, a["lat"], a["lon"], hint, drop, excluded)
-            d = decide(ranked, tx)
+            d = decide_again(ranked, tx, r["classifier"])
             if d.gbif_key and not store.load_taxon(db, d.gbif_key):   # new taxon kept: its record, for display
                 t = tx.match(d.name, kingdom=ranked[0].lineage.get("kingdom") if ranked else None)
                 if t and t.gbif_key == d.gbif_key:
