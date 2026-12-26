@@ -5,7 +5,7 @@
 #
 # Files produced:
 #   Windows: installer (Inno Setup) and portable version (zip)    macOS: Taxonero.app in a .dmg
-#   Linux: .deb, .rpm and AppImage (packaging/linux-packages.sh)
+#   Linux: .deb, .rpm and AppImage with its .zsync, for the updates (packaging/linux-packages.sh)
 name: desktop
 on:
   push:

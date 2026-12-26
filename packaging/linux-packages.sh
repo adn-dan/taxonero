@@ -104,7 +104,12 @@ cp -a "$root/." "$app/"
 cp "$here/taxonero.desktop" "$app/"
 cp "$here/icons/taxonero.png" "$app/taxonero.png"
 ln -s usr/bin/taxonero "$app/AppRun"
+# --updateinformation: AppImageUpdate, Gear Lever... find the latest stable release by themselves, and download only what
+# changed thanks to the .zsync file, which appimagetool (it contains zsyncmake) writes in the current folder.
 # --appimage-extract-and-run: without FUSE (containers, build machines).
+cd "$out"
 ARCH=$arch "$work/appimagetool" --appimage-extract-and-run --no-appstream --runtime-file "$work/runtime" \
-  "$app" "$out/Taxonero-$version-$arch.AppImage" >/dev/null 2>&1
+  --updateinformation "gh-releases-zsync|adn-dan|taxonero|latest|Taxonero-*-$arch.AppImage.zsync" \
+  "$app" "Taxonero-$version-$arch.AppImage" >/dev/null 2>&1
+test -s "Taxonero-$version-$arch.AppImage.zsync"
 ls -la "$out"
