@@ -279,6 +279,7 @@
  "models.to_download": "需下载 {gb} GB",
  "models.slower": "慢 {x} 倍",
  "models.gpu_advised": "建议使用 {gb} GB 的 GPU",
+ "models.killed": "未使用 {name}：应用程序在加载它时被强制终止，很可能是内存不足。现改用 {old}。请为应用程序分配更多内存（Docker 中的 MEM_LIMIT），或重新选择 {name} 再试一次。",
  "models.ram": "最多占用 {gb} GB 内存",
  "models.exact": "物种准确率 {pct}（{n} 张测试照片中 {ok} 张）",
  "models.no_traits": "此模型不提供性别和生长阶段",

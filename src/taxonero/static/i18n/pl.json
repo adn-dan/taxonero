@@ -312,6 +312,7 @@
  "models.to_download": "{gb} GB do pobrania",
  "models.slower": "{x} razy wolniejszy",
  "models.gpu_advised": "zalecany GPU z {gb} GB",
+ "models.killed": "{name} nie jest używany: aplikacja została nagle zatrzymana podczas jego ładowania, prawdopodobnie z braku pamięci. Zamiast niego używany jest {old}. Przydziel aplikacji więcej pamięci (MEM_LIMIT w Dockerze) lub wybierz {name} ponownie, aby spróbować jeszcze raz.",
  "models.ram": "najwyżej {gb} GB pamięci",
  "models.exact": "{pct} dokładnych gatunków ({ok} z {n} zdjęć testowych)",
  "models.no_traits": "płeć i stadium niedostępne z tym modelem",

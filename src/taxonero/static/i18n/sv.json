@@ -290,6 +290,7 @@
  "models.to_download": "{gb} GB att ladda ner",
  "models.slower": "{x} gånger långsammare",
  "models.gpu_advised": "GPU med {gb} GB rekommenderas",
+ "models.killed": "{name} används inte: programmet stoppades abrupt medan modellen laddades, troligen på grund av minnesbrist. {old} används i stället. Ge programmet mer minne (MEM_LIMIT med Docker) eller välj {name} igen för att försöka på nytt.",
  "models.ram": "högst {gb} GB minne",
  "models.exact": "{pct} exakta arter ({ok} av {n} testfoton)",
  "models.no_traits": "kön och stadium erbjuds inte med den här modellen",

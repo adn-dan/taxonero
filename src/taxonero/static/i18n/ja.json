@@ -279,6 +279,7 @@
  "models.to_download": "ダウンロード {gb} GB",
  "models.slower": "{x} 倍遅い",
  "models.gpu_advised": "{gb} GB の GPU を推奨",
+ "models.killed": "{name} は使用されていません：読み込み中にアプリケーションが強制終了されました。おそらくメモリ不足です。代わりに {old} を使用しています。アプリケーションのメモリを増やすか（Docker では MEM_LIMIT）、{name} をもう一度選んで再試行してください。",
  "models.ram": "メモリ最大 {gb} GB",
  "models.exact": "種の正解率 {pct}（テスト写真 {n} 枚中 {ok} 枚）",
  "models.no_traits": "このモデルでは性別と成長段階は表示されません",

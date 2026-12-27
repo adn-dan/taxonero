@@ -301,6 +301,7 @@
  "models.to_download": "{gb} GB por descargar",
  "models.slower": "{x} veces más lento",
  "models.gpu_advised": "GPU de {gb} GB recomendada",
+ "models.killed": "{name} no se usa: la aplicación se detuvo bruscamente mientras lo cargaba, seguramente por falta de memoria. En su lugar se usa {old}. Da más memoria a la aplicación (MEM_LIMIT con Docker) o elige {name} de nuevo para reintentarlo.",
  "models.ram": "{gb} GB de memoria como máximo",
  "models.exact": "{pct} de especies exactas ({ok} de {n} fotos de prueba)",
  "models.no_traits": "sexo y fase no disponibles con este modelo",

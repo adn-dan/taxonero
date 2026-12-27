@@ -200,6 +200,7 @@ class Worker(BackupPart, SourcesPart, ScanPart, AnalysisPart, UprightPart):
         self._model_defaults()
         # Change of identification model asked for in the dashboard (change_classifier): downloading, loading, error, or idle.
         self.switch: dict = {"state": "idle"}
+        self._avoid_killer()
         self._settings_lock = threading.Lock()
         # Immich connection: environment first, otherwise the one saved from the dashboard.
         self.env_immich = {"url": bool(s.immich_url), "key": bool(s.immich_api_key)}
@@ -327,7 +328,7 @@ class Worker(BackupPart, SourcesPart, ScanPart, AnalysisPart, UprightPart):
                 self._device = device
                 full = False
                 try:
-                    self._analyzer = self._load_models(device)
+                    self._analyzer = self._load_marked(device)
                 except classifiers.ModelFiles as e:
                     if self.s.classifier_model == classifiers.DEFAULT or self.switch["state"] == "loading":   # change_classifier goes back itself
                         raise
@@ -366,9 +367,63 @@ class Worker(BackupPart, SourcesPart, ScanPart, AnalysisPart, UprightPart):
                                    min_score=self.s.open_detector_min_score)
         analyzer = Analyzer(det, Classifier(device=device, model=self.s.classifier_model, data_dir=self.s.data_dir), self.tx, open_detector=ov)
         analyzer.drop = candidate_filter(self.s, self.tx)
+        if self.s.classifier_model != classifiers.DEFAULT:
+            # The memory only fills up at the first image: done here, while a stop is still put down to this model.
+            analyzer.classifier.classify([Image.new("RGB", (224, 224))])
         return analyzer
 
     # -- choice of the identification model -------------------------------------
+
+    @property
+    def _loading_mark(self) -> Path:
+        """File there while a model larger than BioCLIP 2 is being loaded. Left behind: the application was killed meanwhile,
+        most likely by the memory limit, which leaves no error to catch."""
+        return self.s.data_dir / "model-loading.json"
+
+    def _load_marked(self, device: str) -> Analyzer:
+        if self.s.classifier_model == classifiers.DEFAULT:
+            return self._load_models(device)
+        self._loading_mark.write_text(json.dumps({"model": self.s.classifier_model, "memory_gb": hardware.memory_limit_gb()}))
+        try:
+            return self._load_models(device)
+        finally:   # loaded, or failed with an error: the process is alive
+            self.loading_over()
+
+    def loading_over(self) -> None:
+        """Also called when the application is stopped normally, even in the middle of a loading."""
+        self._loading_mark.unlink(missing_ok=True)
+
+    def after_a_kill(self) -> None:
+        """At the start of the service: was the previous one killed while it loaded a model? The container would start again,
+        load it again and be killed again, without end: that model is set aside, BioCLIP 2 used, and Settings says so."""
+        try:
+            mark = json.loads(self._loading_mark.read_text())
+        except (OSError, ValueError):
+            return
+        self.loading_over()
+        if mark.get("model") not in classifiers.SPECS:
+            return
+        log.error("the application was killed while loading %s, most likely for lack of memory: BioCLIP 2 used instead",
+                  classifiers.get(mark["model"]).name)
+        if mark["model"] == self.s.classifier_model:
+            store.set_state(self.db, "classifier_killed", json.dumps(mark))
+            self._avoid_killer()
+        else:   # change asked for in Settings: not saved yet, the model in use is still the other one
+            self.switch = {"state": "error", "model": mark["model"], "code": "killed", "error": ""}
+
+    def _avoid_killer(self) -> None:
+        """Model set aside by after_a_kill: until it is chosen again, or the application gets more memory."""
+        mark = json.loads(store.get_state(self.db, "classifier_killed") or "{}")
+        if not mark or mark["model"] != self.s.classifier_model:
+            return
+        have = hardware.memory_limit_gb()
+        if have and mark.get("memory_gb") and have > mark["memory_gb"] + .5:
+            log.info("more memory than when %s was killed: tried again", classifiers.get(mark["model"]).name)
+            store.set_state(self.db, "classifier_killed", "{}")
+            return
+        self.switch = {"state": "error", "model": mark["model"], "code": "killed", "error": ""}
+        self.s.classifier_model = classifiers.DEFAULT
+        self._model_defaults()
 
     def _model_defaults(self) -> None:
         """Defaults measured with the model in use (Spec.defaults: auto-confirmation). What the environment or the user set
@@ -422,6 +477,7 @@ class Worker(BackupPart, SourcesPart, ScanPart, AnalysisPart, UprightPart):
                     # AI results of the other model still waiting for the geographic check: made again.
                     self.db.execute("DELETE FROM inferred")
                     self.save_settings({"classifier_model": model_id})
+                    store.set_state(self.db, "classifier_killed", "{}")   # chosen again, and it loads
                 except BaseException:
                     self.db.rollback()
                     self.unload_models()

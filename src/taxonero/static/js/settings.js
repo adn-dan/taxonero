@@ -418,6 +418,7 @@ function classifierCard(m) {
   const pct = sw.total ? 100 * sw.done / sw.total : 0;
   const state = sw.state === 'downloading' ? `<div class="sub">${t('models.downloading', { name: name(sw.model), done: fmtGB(sw.done / 1e9), total: fmtGB(sw.total / 1e9) })}</div><div class="syncbar"><i style="width:${pct.toFixed(1)}%"></i></div>`
     : sw.state === 'loading' ? `<div class="sub">${t('models.loading_model', { name: name(sw.model) })}</div>`
+    : sw.code === 'killed' ? `<div class="warnline">⚠️ ${t('models.killed', { name: name(sw.model), old: esc(now.name) })}</div>`
     : sw.state === 'error' ? `<div class="warnline">⚠️ ${t('models.change_failed', { name: name(sw.model), old: esc(now.name), why: tOr(`models.error.${sw.code}`, sw.code) })}<div class="sub">${esc(sw.error)}</div></div>` : '';
   const old = m.outdated ? `<div class="setrow"><div class="lbl">${t('models.outdated', { n: m.outdated })}<div class="sub">${t('models.outdated_sub')}</div></div>
     <div class="ctl"><button class="btn" id="models-reanalyze"${busy ? ' disabled' : ''}>${t('models.reanalyze')}</button></div></div>` : '';

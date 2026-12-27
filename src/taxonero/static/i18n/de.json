@@ -290,6 +290,7 @@
  "models.to_download": "{gb} GB herunterzuladen",
  "models.slower": "{x}-mal langsamer",
  "models.gpu_advised": "GPU mit {gb} GB empfohlen",
+ "models.killed": "{name} wird nicht verwendet: Die Anwendung wurde beim Laden abrupt beendet, wahrscheinlich aus Speichermangel. Stattdessen wird {old} verwendet. Gib der Anwendung mehr Speicher (MEM_LIMIT bei Docker) oder wähle {name} erneut, um es noch einmal zu versuchen.",
  "models.ram": "höchstens {gb} GB Arbeitsspeicher",
  "models.exact": "{pct} Arten richtig ({ok} von {n} Testfotos)",
  "models.no_traits": "Geschlecht und Stadium mit diesem Modell nicht verfügbar",

@@ -15,6 +15,7 @@
 import argparse
 import json
 import logging
+import signal
 import threading
 
 from . import logbuffer
@@ -89,9 +90,17 @@ def main() -> None:
         import uvicorn
 
         from .web import create_app
+        w.after_a_kill()
+
+        def stopped(*_):   # normal stop (docker stop, shutdown), even while a model loads: nothing to do with memory
+            w.loading_over()
+            signal.signal(signal.SIGTERM, signal.SIG_DFL)
+            signal.raise_signal(signal.SIGTERM)
+        signal.signal(signal.SIGTERM, stopped)   # uvicorn gives the signal back once it has finished
         threading.Thread(target=w.loop, daemon=True, name="worker").start()
         # log_config=None: web server errors go through the common log (hence also through /api/logs).
         uvicorn.run(create_app(s, w), host=s.dashboard_host, port=s.dashboard_port, log_level="warning", log_config=None)
+        w.loading_over()
 
 
 if __name__ == "__main__":

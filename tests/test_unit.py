@@ -5364,6 +5364,62 @@ def test_desktop_update_downloads_the_chosen_model_only(tmp_path, monkeypatch):
     assert asked == ["bioclip-2.5-huge"]
 
 
+KILLED = """
+import os, signal, sys
+from pathlib import Path
+from taxonero import hardware
+from taxonero.config import Settings
+from taxonero.worker import Worker
+hardware.resolve = lambda *a: ("cpu", "cpu_chosen")
+hardware.memory_limit_gb = lambda: float(sys.argv[3])
+w = Worker(Settings(_env_file=None, data_dir=Path(sys.argv[1]), **({"classifier_model": sys.argv[2]} if sys.argv[2] else {})))
+w.after_a_kill()
+def load(device):
+    if w.s.classifier_model != "bioclip-2":
+        os.kill(os.getpid(), signal.SIGTERM if sys.argv[4] == "stop" else signal.SIGKILL)   # what the memory limit does
+    return type("A", (), {})()
+if sys.argv[4] == "stop":
+    signal.signal(signal.SIGTERM, lambda *a: (w.loading_over(), os._exit(0)))
+w._load_models = load
+w.analyzer
+print(w.s.classifier_model, w.switch.get("code"), w.switch.get("model"))
+"""
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX signals")
+def test_killed_while_loading_does_not_start_over_and_over(tmp_path):
+    """Real process, really killed in the middle of the loading: the next start uses BioCLIP 2 and says why, also the ones
+    after, until there is more memory. A normal stop at the same moment is not taken for a lack of memory."""
+    import subprocess
+    run = lambda memory="8", how="kill", model="bioclip-2.5-huge": subprocess.run(
+        [sys.executable, "-c", KILLED, str(tmp_path), model, memory, how], capture_output=True, text=True, timeout=120)
+    assert run(how="stop").returncode == 0 and not (tmp_path / "model-loading.json").exists()
+    assert run().returncode == -9 and (tmp_path / "model-loading.json").exists()
+    for _ in range(3):
+        r = run()
+        assert (r.returncode, r.stdout.split()) == (0, ["bioclip-2", "killed", "bioclip-2.5-huge"]), r.stderr
+    assert run(memory="16").returncode == -9   # more memory: tried again
+
+
+def test_killed_while_changing_model_keeps_the_other_and_says_so(tmp_path, monkeypatch):
+    from taxonero import store
+    from taxonero.worker import Worker
+    s, w = _local_worker(tmp_path)
+    (s.data_dir / "model-loading.json").write_text('{"model": "bioclip-2.5-huge", "memory_gb": 8.0}')
+    w.after_a_kill()
+    assert s.classifier_model == "bioclip-2" and (w.switch["code"], w.switch["model"]) == ("killed", "bioclip-2.5-huge")
+    # The model of the settings killed the application: set aside, then chosen again by the user, and it loads.
+    w.save_settings({"classifier_model": "bioclip-2.5-huge"})
+    (s.data_dir / "model-loading.json").write_text('{"model": "bioclip-2.5-huge", "memory_gb": 999.0}')
+    w = Worker(s, analyzer=object())
+    w.after_a_kill()
+    assert s.classifier_model == "bioclip-2" and w.switch["code"] == "killed" and s.auto_confirm_threshold == .85
+    _loadable(w, monkeypatch)
+    w.change_classifier("bioclip-2.5-huge")
+    assert _wait_switch(w) == {"state": "idle"} and json.loads(store.get_state(w.db, "classifier_killed")) == {}
+    assert not (s.data_dir / "model-loading.json").exists()
+
+
 def test_settings_saved_at_the_same_moment_are_all_kept(tmp_path, monkeypatch):
     """The change of model saves from its own thread: a setting saved by the page meanwhile does not erase it."""
     import threading

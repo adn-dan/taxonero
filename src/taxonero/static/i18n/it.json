@@ -301,6 +301,7 @@
  "models.to_download": "{gb} GB da scaricare",
  "models.slower": "{x} volte più lento",
  "models.gpu_advised": "GPU da {gb} GB consigliata",
+ "models.killed": "{name} non è in uso: l'applicazione è stata interrotta bruscamente durante il caricamento, probabilmente per mancanza di memoria. Al suo posto viene usato {old}. Dai più memoria all'applicazione (MEM_LIMIT con Docker) o scegli di nuovo {name} per riprovare.",
  "models.ram": "{gb} GB di memoria al massimo",
  "models.exact": "{pct} di specie esatte ({ok} foto di prova su {n})",
  "models.no_traits": "sesso e stadio non disponibili con questo modello",

@@ -83,6 +83,7 @@ def run(s: Settings) -> None:
     prepare(s)
     logbuffer.install(s)
     w = Worker(s)
+    w.after_a_kill()
     threading.Thread(target=w.loop, daemon=True, name="worker").start()
     token = secrets.token_urlsafe(32)
     port = _free_port(s.dashboard_port)
@@ -96,8 +97,10 @@ def run(s: Settings) -> None:
     log.info("taxonero (desktop): data in %s", s.data_dir)
     if not _window(url, Path(s.data_dir) / "fenetre", api):
         server.should_exit = True
+        w.loading_over()
         raise SystemExit(1)
     server.should_exit = True
+    w.loading_over()   # window closed while a model loads: not a lack of memory
 
 
 def _window(url: str, storage: Path, api: "_Api") -> bool:

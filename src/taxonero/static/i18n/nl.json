@@ -290,6 +290,7 @@
  "models.to_download": "{gb} GB te downloaden",
  "models.slower": "{x} keer trager",
  "models.gpu_advised": "GPU van {gb} GB aanbevolen",
+ "models.killed": "{name} wordt niet gebruikt: de toepassing werd abrupt gestopt tijdens het laden, waarschijnlijk door geheugengebrek. In plaats daarvan wordt {old} gebruikt. Geef de toepassing meer geheugen (MEM_LIMIT met Docker) of kies {name} opnieuw om het nog eens te proberen.",
  "models.ram": "hoogstens {gb} GB geheugen",
  "models.exact": "{pct} exacte soorten ({ok} van {n} testfoto's)",
  "models.no_traits": "geslacht en stadium niet beschikbaar met dit model",

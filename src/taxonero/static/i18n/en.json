@@ -290,6 +290,7 @@
  "models.to_download": "{gb} GB to download",
  "models.slower": "{x} times slower",
  "models.gpu_advised": "{gb} GB GPU advised",
+ "models.killed": "{name} is not used: the application was killed while loading it, most likely for lack of memory. {old} is used instead. Give the application more memory (MEM_LIMIT with Docker), or choose {name} again to retry.",
  "models.ram": "{gb} GB of memory at most",
  "models.exact": "{pct} exact species ({ok} of {n} test photos)",
  "models.no_traits": "sex and life stage not offered with this model",
