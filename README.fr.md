@@ -169,32 +169,55 @@ Un fichier ONNX fourni par `DETECTOR_PATH` reste utilisé s'il existe.
 
 ### Choisir le modèle d'identification
 
-**Paramètres > Modèles d'IA** (ou `CLASSIFIER_MODEL`) propose deux modèles. BioCLIP 2 reste celui par défaut, et une
-mise à jour ne change jamais de modèle toute seule.
+**Paramètres > Modèles d'IA** (ou `CLASSIFIER_MODEL`) propose deux modèles, quel que soit le matériel. BioCLIP 2 est celui
+par défaut, et une mise à jour ne change jamais de modèle toute seule. La page signale celui **recommandé pour ton matériel**
+et dit pourquoi, d'après le GPU réellement utilisé, sa mémoire, `DEVICE` et la limite mémoire du conteneur. Ce n'est qu'un
+conseil : un autre choix demande une confirmation qui explique le risque, puis il est respecté. Il n'est refusé que s'il
+est impossible (disque plein, fichiers absents).
 
 | | BioCLIP 2 | BioCLIP 2.5 Huge |
 |---|---|---|
 | Téléchargement | ~4,5 Go | ~7,3 Go |
 | Temps de l'identification, sur processeur | 1 | environ 2 fois plus long |
 | Mémoire de l'application entière, sur processeur | 6,3 Go | 8,1 Go |
-| Espèce exacte en tête de liste (569 photos) | 411 (72 %) | 440 (77 %) |
-| Validées automatiquement, OWLv2 sur chaque photo | 239, dont 16 fausses | 239, dont 10 fausses |
-| Validées automatiquement, OWLv2 en repli | 222, dont 8 fausses | 225, dont 4 fausses |
+| Espèce exacte, avec le filtre géographique | 375 (66,6 %) | 394 (70,0 %) |
+| Espèce exacte, sans ce filtre | 333 (59,1 %) | 371 (65,9 %) |
+| Espèces proposées | 470, dont 83 fausses (17,7 %) | 456, dont 63 fausses (13,8 %) |
+| Validées automatiquement | 226, dont 16 fausses (7,1 %) | 208, dont 10 fausses (4,8 %) |
 
-Ces photos iNaturalist ont aussi servi à régler les seuils de BioCLIP 2.5 : ses chiffres sont un peu flatteurs. Un
-second sujet sur la photo, que l'observation ne nomme pas, compte comme une erreur pour les deux modèles.
+Application entière, OWLv2 sur chaque photo, sur 563 photos iNaturalist récentes de 10 groupes qui n'ont servi à aucun réglage
+(`dev/evaluate_models.py`, lancé une seule fois). Un second sujet sur la photo, que l'observation ne nomme pas, compte comme
+une erreur pour les deux modèles.
+
+**BioCLIP 2.5 Huge reste une option.** Pour devenir le modèle par défaut des nouvelles installations avec GPU, il devait
+remplir quatre conditions, écrites avant la mesure :
+
+1. au moins 2 points d'espèces exactes en plus : **oui**, +3,4 points (intervalle à 95 % : +0,2 à +6,6) ;
+2. pas plus d'erreurs dans les validations automatiques : **oui**, 4,8 % au lieu de 7,1 % (écart de -5,6 à +1,0 point : il
+   peut être dû au hasard) ;
+3. aucun groupe d'au moins 30 photos ne perd plus de 5 points : **non**, tortues 24 puis 21 sur 32, champignons 20 puis 18
+   sur 34 ;
+4. l'analyse tient dans la mémoire de la carte conseillée : **pas encore mesuré**, les 12 Go affichés sont provisoires.
+
+Espèces exactes par groupe, BioCLIP 2 puis 2.5 (peu de photos par groupe, à prendre comme ordre de grandeur) : oiseaux 54 puis
+57 sur 63, mammifères 30 puis 33 sur 39, lézards et serpents 59 puis 60 sur 85, tortues 24 puis 21 sur 32, amphibiens 40 et
+40 sur 56, poissons osseux 43 puis 48 sur 84, insectes 56 puis 59 sur 77, arachnides 19 puis 23 sur 29, plantes 30 puis 35
+sur 64, champignons 20 puis 18 sur 34.
 
 - **La liste de noms** publiée avec BioCLIP 2.5 n'a presque ni reptiles ni poissons osseux. Taxonero ajoute 70 872 noms :
   52 362 qui étaient décalés dans la liste, et 18 510 écartés par ses auteurs mais acceptés par GBIF. Ces derniers sont
   à peine testés (105 photos, aucune plante) : 4 ont été reconnues.
-- **Ses propres seuils** : BioCLIP 2.5 est trop sûr de lui, sa confiance est corrigée, et la validation automatique
-  demande 0,97 au lieu de 0,85. Un seuil que tu as réglé toi-même n'est pas changé.
+- **Ses propres seuils** : BioCLIP 2.5 est trop sûr de lui, sa confiance est corrigée, une espèce est proposée
+  à partir de 0,65 au lieu de 0,5, et la validation automatique demande 0,97 au lieu de 0,85. Un seuil que tu as réglé toi-même n'est pas changé.
 - **Changer de modèle ne réanalyse rien.** Les photos gardent leurs résultats et sont comptées comme « analysées par une
   autre version » ; **Réanalyser** (ou `taxonero reanalyze outdated`) les remet en file. Seules les détections encore à
   relire sont remplacées : ce qui est validé (par toi ou automatiquement), rejeté ou dessiné à la main ne change pas.
 - **Mémoire** : BioCLIP 2.5 relit tous ses fichiers à chaque photo. Sur processeur, 8 Go suffisent tout juste ; avec
   7 Go, une photo prend quatre fois plus de temps. Mets `MEM_LIMIT=10g` dans `.env`. Avec un GPU, ces fichiers sont dans
   sa propre mémoire.
+- **Arrêt pendant le chargement** : si la limite mémoire arrête le conteneur pendant le chargement de BioCLIP 2.5, le
+  démarrage suivant revient à BioCLIP 2 au lieu de redémarrer sans fin, et la page l'explique. BioCLIP 2.5 est réessayé si
+  tu le choisis de nouveau ou si tu donnes plus de mémoire au conteneur.
 - **Les relectures sont comptées par modèle** : le seuil calibré sur tes relectures repart de zéro avec l'autre modèle.
 - **Sexe et stade de vie** : aussi fiables avec les deux (avec la 2.5, 9 réponses fausses sur 635 pour le sexe, 11 sur 1 129 pour le
   stade) ; une espèce dont le test tombe sous 90 % n'a pas de réponse, comme avant.
