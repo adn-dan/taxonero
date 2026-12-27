@@ -404,15 +404,19 @@ function taxonomyText(x) {
 /* Choice of the identification model: what each one costs and is worth, the change in progress, and the photos the other
    one analysed. */
 const fmtGB = x => Number(x).toLocaleString(LANG, { maximumFractionDigits: 1 });
+/* Reason of a recommendation, or risk of a model here (advice.py): one sentence. */
+const adviceText = (r, name) => t(`models.advice.${r.code}`, { name, x: r.x ? fmtGB(r.x) : '', have: r.have ? fmtGB(r.have) : '?', need: r.need ? fmtGB(r.need) : '' });
 function classifierCard(m) {
   if (!m?.classifiers) return '';
   const sw = m.switch, busy = ['downloading', 'loading'].includes(sw.state), gpu = m.hardware.device !== 'cpu';
   const name = id => esc(m.classifiers.find(c => c.id === id)?.name || id), now = m.classifiers.find(c => c.active);
   const rows = m.classifiers.map(c => {
-    const facts = [t('models.taxa', { n: fmtN(Math.round(c.species / 1000) * 1000) }), c.on_disk ? t('models.on_disk') : t('models.to_download', { gb: fmtGB(c.download_gb) }),
-      c.slowdown > 1 ? t('models.slower', { x: fmtGB(c.slowdown) }) : '', gpu ? (c.gpu_gb ? t('models.gpu_advised', { gb: fmtGB(c.gpu_gb) }) : '') : c.ram_gb ? t('models.ram', { gb: fmtGB(c.ram_gb) }) : '',
+    const facts = [t('models.taxa', { n: fmtN(Math.round(c.species / 1000) * 1000) }), t(c.on_disk ? 'models.on_disk' : 'models.to_download', { gb: fmtGB(c.download_gb) }),
+      c.slowdown > 1 ? t('models.slower', { x: fmtGB(c.slowdown) }) : t('models.reference'),
+      !gpu ? t('models.ram', { gb: fmtGB(c.ram_gb) }) : c.gpu_gb ? t(c.gpu_measured ? 'models.gpu_advised' : 'models.gpu_provisional', { gb: fmtGB(c.gpu_gb) }) : t('models.gpu_unmeasured'),
       c.n ? t('models.exact', { pct: fmtPct(c.ok / c.n), ok: fmtN(c.ok), n: fmtN(c.n) }) : '', c.traits ? '' : t('models.no_traits')].filter(Boolean);
-    return `<div class="setrow"><div class="lbl"><b>${esc(c.name)}</b> <div class="sub">${facts.join(' · ')}</div></div>
+    const best = m.advice.model === c.id ? `<div class="advised"><span class="advbadge">${t('models.recommended')}</span> <span class="sub">${adviceText(m.advice.reason, name(m.advice.about))}</span></div>` : '';
+    return `<div class="setrow"><div class="lbl"><b>${esc(c.name)}</b>${best}<div class="sub">${facts.join(' · ')}</div></div>
       <div class="ctl">${c.active ? `<span class="pill" data-active="${c.id}">✓ ${t('models.in_use')}</span>` : `<button class="btn" data-classifier="${c.id}"${busy ? ' disabled' : ''}>${t('models.use')}</button>`}</div></div>`;
   }).join('');
   const pct = sw.total ? 100 * sw.done / sw.total : 0;
@@ -442,10 +446,11 @@ function watchModels() {
   }, 1500);
 }
 async function useClassifier(id) {
-  const c = MODELS.classifiers.find(x => x.id === id), gpu = MODELS.hardware.device !== 'cpu';
-  const have = gpu ? MODELS.hardware.memory_gb : MODELS.memory_limit_gb, need = gpu ? c.gpu_gb : c.ram_gb;
-  const ask = [t('models.ask', { name: c.name }), c.on_disk ? '' : t('models.ask_download', { gb: fmtGB(c.download_gb) }), t('models.choice_sub'),
-    !gpu && c.slowdown > 1 ? `⚠️ ${t('models.ask_cpu', { x: fmtGB(c.slowdown) })}` : '', have && need && have < need ? `⚠️ ${t('models.ask_memory', { have: fmtGB(have), need: fmtGB(need) })}` : ''];
+  const c = MODELS.classifiers.find(x => x.id === id);
+  const ask = [t('models.ask', { name: c.name }), c.on_disk ? '' : t('models.ask_download', { gb: fmtGB(c.download_gb) }), t('models.choice_sub')];
+  // Advised against here: said, then respected. Only an impossible choice (disk full, files missing) is refused, by the server.
+  if (c.risks.length) ask.push([t('models.not_advised'), ...c.risks.map(r => `⚠️ ${adviceText(r, c.name)}`)].join('\n'),
+    c.risks.some(r => !['cpu', 'groups'].includes(r.code)) ? t('models.risk') : '');
   if (!confirm(ask.filter(Boolean).join('\n\n'))) return;
   try { SETS = await api('/api/settings', { method: 'PUT', body: JSON.stringify({ classifier_model: id }) }); }
   catch (e) { toast(t('set.refused', { msg: esc(e.message) })); }

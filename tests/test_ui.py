@@ -1854,8 +1854,9 @@ def test_choice_of_the_identification_model(page):
     """Settings > AI models: both models with what they cost; a change asks first, with the warnings of a computer without a
     GPU, shows the download, then the model in use; the photos of the other one are offered for a new analysis. In two
     languages, on a computer and on a phone."""
-    from taxonero import classifiers
+    from taxonero import advice, classifiers
     state = {"switch": {"state": "idle"}, "active": "bioclip-2", "outdated": 0, "on_disk": False}
+    cpu = {"device": "cpu", "memory_gb": None}
     asked, sent = [], []
 
     def models(route):
@@ -1864,8 +1865,9 @@ def test_choice_of_the_identification_model(page):
             c["active"] = c["id"] == state["active"]
             c["on_disk"] = c["id"] == "bioclip-2" or state["on_disk"]
             if c["id"] == HUGE:
-                c.update(ram_gb=6.5, slowdown=1.5, ok=440, n=569)
-        m.update(switch=state["switch"], outdated=state["outdated"], memory_limit_gb=4.0, speed={"median_s": 6.0})
+                c.update(ok=394, n=563)
+            c["risks"] = advice.risks(classifiers.get(c["id"]), cpu, 4.0)
+        m.update(advice=advice.recommend(cpu, 4.0), switch=state["switch"], outdated=state["outdated"], memory_limit_gb=4.0, speed={"median_s": 6.0})
         m["hardware"]["device"] = "cpu"
         route.fulfill(json=m)
 
@@ -1884,11 +1886,13 @@ def test_choice_of_the_identification_model(page):
     card = page.locator("#classifiercard")
     assert card.locator("[data-active=bioclip-2]").is_visible() and card.locator("[data-classifier]").count() == 1
     text = card.inner_text()
-    assert "77" in text and "6,5" in text and f"{classifiers.get(HUGE).download_gb:.1f}".replace(".", ",") in text
+    assert "394" in text and "10 Go" in text and f"{classifiers.get(HUGE).download_gb:.1f}".replace(".", ",") in text
+    assert card.locator(".advbadge").count() == 1 and "Recommandé pour ton matériel" in card.locator(".setrow", has_text="BioCLIP 2 ").first.inner_text()
     _no_overflow(page)
     page.click(f"[data-classifier='{HUGE}']")
     page.wait_for_selector("#classifiercard .syncbar")
-    assert sent == [{"classifier_model": HUGE}] and asked[0].count("⚠️") == 2   # slower without a GPU, not enough memory
+    # Advised against (slower without a GPU, not enough memory): said, then respected.
+    assert sent == [{"classifier_model": HUGE}] and asked[0].count("⚠️") == 3 and "tortues" in asked[0] and "4 Go" in asked[0] and "10" in asked[0]
     assert card.locator("[data-classifier]").is_disabled()
     _no_overflow(page)
     # Refused by the disk: the other model stays, and the page says why.
@@ -1911,6 +1915,41 @@ def test_choice_of_the_identification_model(page):
     page.wait_for_function("$('#classifiercard h2')?.textContent === 'Bestimmungsmodell'", timeout=10000)
     page.click("#settab-models")
     assert "in Verwendung" in card.inner_text()
+    _no_overflow(page)
+    assert not page.errors, page.errors
+
+
+@pytest.mark.parametrize("card_gb, measured, better, killed", [
+    (11.9, True, True, False), (11.9, False, True, False), (11.9, True, False, False), (6.0, True, True, False), (6.0, True, True, True)])
+def test_model_advised_for_the_hardware(page, monkeypatch, card_gb, measured, better, killed):
+    """SIMULATED card: badge on one model with its reason, warnings of the other one, model that killed the application."""
+    from dataclasses import replace
+    from taxonero import advice, classifiers
+    monkeypatch.setitem(classifiers.SPECS, HUGE, replace(classifiers.SPECS[HUGE], gpu_measured=measured, better_everywhere=better))
+    hw = {"device": "cuda", "memory_gb": card_gb, "vendor": "nvidia", "gpu": "Simulated card"}
+    asked = []
+
+    def models(route):
+        m = route.fetch().json()
+        m["hardware"].update(hw)
+        for c in m["classifiers"]:
+            c.update(gpu_measured=classifiers.get(c["id"]).gpu_measured, risks=advice.risks(classifiers.get(c["id"]), hw, 8.0))
+        m["advice"] = advice.recommend(hw, 8.0)
+        if killed:
+            m["switch"] = {"state": "error", "model": HUGE, "code": "killed", "error": ""}
+        route.fulfill(json=m)
+    page.route("**/api/models", models)
+    page.on("dialog", lambda d: (asked.append(d.message), d.dismiss()))
+    _settings(page)
+    page.click("#settab-models")
+    row = lambda i: page.locator("#classifiercard .setrow").nth(i)
+    advised = int(card_gb > 10 and measured and better)
+    reason = "assez pour ce modèle" if advised else "12 sont conseillés" if card_gb < 10 else "tortues" if not better else "pas encore été mesuré"
+    assert page.locator("#classifiercard .advbadge").count() == 1 and reason in row(advised).locator(".advised").inner_text()
+    assert ("(provisoire)" in row(1).inner_text()) == (not measured) and "pas encore mesurée" in row(0).inner_text()
+    assert ("arrêtée brutalement" in page.inner_text("#classifiercard .modelstate")) == killed
+    page.click(f"[data-classifier='{HUGE}']")
+    assert len(asked) == 1 and asked[0].count("⚠️") == (0 if advised else 1) and ("faute de mémoire" in asked[0]) == (not advised and better)
     _no_overflow(page)
     assert not page.errors, page.errors
 

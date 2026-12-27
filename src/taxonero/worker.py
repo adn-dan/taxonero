@@ -16,7 +16,7 @@ from pathlib import Path
 import httpx
 from PIL import Image
 
-from . import backbone, classifiers, facts, hardware, ranges, series, store, traits, wiki
+from . import advice, backbone, classifiers, facts, hardware, ranges, series, store, traits, wiki
 from .config import EDITABLE, Settings, apply_overrides
 from .immich.client import is_transient
 from .pipeline import Analyzer, Box, Classifier, crop, Detector, image_quality, open_image, OpenVocabDetector
@@ -98,6 +98,8 @@ def fetch_models(s: Settings) -> None:
         db = store.connect(s.db_path)
         apply_overrides(s, store.get_state(db, "settings"))
         db.close()
+    elif "classifier_model" not in s.model_fields_set:   # new installation: the model the first start will use
+        s.classifier_model = advice.default_model(s)
     if models_on_disk(s):   # application update: nothing to download
         return
     if not s.detector_path.exists():
@@ -182,6 +184,7 @@ class Worker(BackupPart, SourcesPart, ScanPart, AnalysisPart, UprightPart):
     def __init__(self, s: Settings, analyzer: Analyzer | None = None):
         self.s = s
         self.db = store.connect(s.db_path)
+        new = not self.db.execute("SELECT 1 FROM state UNION ALL SELECT 1 FROM asset LIMIT 1").fetchone()
         self.undo: dict = {"state": "idle"}   # removal from Immich (start_uninstall)
         self._compat_logged: list[str] | None = None   # compatibility warnings already in the log (check)
         # Names written following the interface language: chosen once, at the first start of this version. Only a
@@ -194,6 +197,13 @@ class Worker(BackupPart, SourcesPart, ScanPart, AnalysisPart, UprightPart):
             s.names_follow_ui = store.get_state(self.db, "names_follow_ui") == "1"
         # Settings given by the environment: before anything assigns one (an assigned setting reads as given).
         self.env_given = frozenset(s.model_fields_set)
+        # Identification model without any choice: decided once, at the very first start, and written down. An existing
+        # installation has BioCLIP 2 and keeps it, whatever later versions advise.
+        if store.get_state(self.db, "classifier_default") is None:
+            chosen = "classifier_model" in self.env_given
+            store.set_state(self.db, "classifier_default", advice.default_model(s) if new and not chosen else classifiers.DEFAULT)
+        if "classifier_model" not in self.env_given:
+            s.classifier_model = classifiers.get(store.get_state(self.db, "classifier_default")).id
         # Environment values (or defaults), then settings made from the dashboard on top.
         self.env_defaults = {k: getattr(s, k) for k in EDITABLE}
         apply_overrides(s, store.get_state(self.db, "settings"))
@@ -494,11 +504,12 @@ class Worker(BackupPart, SourcesPart, ScanPart, AnalysisPart, UprightPart):
             self.switch = {"state": "error", "model": model_id, "code": code, "error": str(e)[:300]}
             log.error("change to %s failed, %s kept: %s", spec.name, classifiers.get(before).name, e, exc_info=code in ("other", "network"))
 
-    def classifiers_info(self) -> list[dict]:
-        """Models offered (Settings page)."""
+    def classifiers_info(self, hw: dict, memory_gb: float | None) -> list[dict]:
+        """Models offered (Settings page), with what speaks against each one here."""
         return [{"id": x.id, "name": x.name, "architecture": x.architecture, "repo": x.repo,
                  "species": x.species + x.complement_species, "download_gb": x.download_gb,
-                 "on_disk": classifiers.on_disk(x, self.s.data_dir), "slowdown": x.slowdown, "ram_gb": x.ram_gb, "gpu_gb": x.gpu_gb,
+                 "on_disk": classifiers.on_disk(x, self.s.data_dir), "slowdown": x.slowdown,
+                 "ram_gb": x.ram_advised_gb, "gpu_gb": x.gpu_gb, "gpu_measured": x.gpu_measured, "risks": advice.risks(x, hw, memory_gb),
                  "ok": x.accuracy[0], "n": x.accuracy[1], "traits": x.traits, "active": x.id == self.s.classifier_model}
                 for x in classifiers.SPECS.values()]
 
@@ -670,7 +681,7 @@ class Worker(BackupPart, SourcesPart, ScanPart, AnalysisPart, UprightPart):
 
     def models_info(self) -> dict:
         """Models, hardware actually used and measured speed (Settings page)."""
-        hw = hardware.describe(self.s.device)
+        hw, memory = hardware.describe(self.s.device), hardware.memory_limit_gb()
         det = getattr(self._analyzer, "detector", None)
         median = lambda v: {"median_s": round((v[(len(v) - 1) // 2] + v[len(v) // 2]) / 2, 1), "n": len(v)} if v else None
         return {
@@ -683,8 +694,8 @@ class Worker(BackupPart, SourcesPart, ScanPart, AnalysisPart, UprightPart):
             "open_mode": hardware.open_mode(self.s.open_detector_mode, hw["device"]),
             "original": self._original_ok.get(""),
             "analyzer_id": classifiers.get(self.s.classifier_model).analyzer_id,
-            "classifiers": self.classifiers_info(), "switch": dict(self.switch),
-            "memory_limit_gb": hardware.memory_limit_gb(),
+            "classifiers": self.classifiers_info(hw, memory), "advice": advice.recommend(hw, memory), "switch": dict(self.switch),
+            "memory_limit_gb": memory,
             "taxonomy": {**self.backbone_state, "local": self.tx.local is not None},
             # Where the time goes: ms per photo for each stage (stages overlap, see analyze()).
             "stages": {k: round(sec / n * 1000) for k, (sec, n) in {**self._stages_kept, **getattr(self._analyzer, "timings", {}), **self._timings}.items() if n},

@@ -5364,6 +5364,87 @@ def test_desktop_update_downloads_the_chosen_model_only(tmp_path, monkeypatch):
     assert asked == ["bioclip-2.5-huge"]
 
 
+# Hardware SIMULATED: no computation runs on a GPU in these tests.
+_CARD = {"device": "cuda", "memory_gb": 11.9}
+
+
+@pytest.mark.parametrize("hw, memory, measured, advised, code", [
+    (_CARD, 8.0, True, "bioclip-2.5-huge", "ok"),
+    (_CARD, 8.0, False, "bioclip-2", "not_measured"),                                     # provisional threshold: nobody
+    (_CARD, 8.0, None, "bioclip-2", "groups"),                                            # measured, but loses species in a group
+    ({"device": "cuda", "memory_gb": 8.0}, 32.0, True, "bioclip-2", "gpu_small"),
+    ({"device": "mps", "memory_gb": None}, 32.0, True, "bioclip-2", "gpu_unknown"),
+    (_CARD, 4.0, True, "bioclip-2", "ram_low"),                                           # container limit
+    ({"device": "cpu", "memory_gb": None}, 64.0, True, "bioclip-2", "cpu"),               # no card, or DEVICE=cpu
+    ({"device": "cpu", "memory_gb": None}, 4.0, True, "bioclip-2", "cpu")])
+def test_model_advised_for_the_hardware(monkeypatch, hw, memory, measured, advised, code):
+    from dataclasses import replace
+    from taxonero import advice, classifiers
+    huge = replace(classifiers.SPECS["bioclip-2.5-huge"], gpu_measured=measured is not False, better_everywhere=measured is not None)
+    monkeypatch.setitem(classifiers.SPECS, huge.id, huge)
+    got = advice.recommend(hw, memory)
+    assert (got["model"], got["reason"]["code"], got["about"]) == (advised, code, huge.id)
+    assert ("ram_low" in [r["code"] for r in advice.risks(huge, hw, memory)]) == (memory < 8)
+    assert not [r for r in advice.risks(classifiers.get("bioclip-2"), hw, memory) if r["code"] not in ("ram_low", "not_measured")]
+
+
+def test_device_cpu_counts_as_no_card(monkeypatch):
+    """A card is there, DEVICE=cpu: the hardware really used is the processor."""
+    from taxonero import advice, hardware
+    monkeypatch.setattr(hardware, "_available", lambda d: True)
+    hardware.describe.cache_clear()
+    try:
+        assert advice.recommend(hardware.describe("cpu"), 64.0)["reason"]["code"] == "cpu"
+    finally:
+        hardware.describe.cache_clear()
+
+
+def _advised_card(monkeypatch):
+    """Simulated 12 GB card, 2.5 measured and its additional list there."""
+    from dataclasses import replace
+    from taxonero import classifiers, hardware
+    monkeypatch.setitem(classifiers.SPECS, "bioclip-2.5-huge", replace(classifiers.SPECS["bioclip-2.5-huge"], gpu_measured=True, better_everywhere=True))
+    monkeypatch.setattr(classifiers, "complement_ready", lambda spec, d: True)
+    monkeypatch.setattr(hardware, "describe", lambda wanted: dict(_CARD))
+    monkeypatch.setattr(hardware, "memory_limit_gb", lambda: 8.0)
+
+
+def test_only_a_new_installation_takes_the_advised_model(tmp_path, monkeypatch):
+    from dataclasses import replace
+    from taxonero import classifiers, store
+    from taxonero.config import Settings
+    from taxonero.worker import Worker
+    model = lambda name, **kw: Worker(Settings(_env_file=None, data_dir=tmp_path / name, **kw), analyzer=object()).s.classifier_model
+    assert model("before") == "bioclip-2"             # 2.5 not measured on a card: advised to nobody
+    _advised_card(monkeypatch)
+    measured = classifiers.SPECS["bioclip-2.5-huge"]
+    monkeypatch.setitem(classifiers.SPECS, measured.id, replace(measured, better_everywhere=False))
+    assert model("rule") == "bioclip-2"               # measured on a card, but the rule of dev/evaluate_models.py is not met
+    monkeypatch.setitem(classifiers.SPECS, measured.id, measured)
+    assert model("before") == "bioclip-2"             # existing installation: never changed by an update
+    db = store.connect(tmp_path / "old/taxonero.sqlite")   # 0.6.1: nothing says which model it uses
+    store.set_state(db, "names_follow_ui", "1")
+    db.close()
+    assert model("old") == model("old") == "bioclip-2"
+    assert model("env", classifier_model="bioclip-2") == "bioclip-2"      # CLASSIFIER_MODEL comes before the advice
+    assert model("new") == "bioclip-2.5-huge"
+    monkeypatch.setattr(classifiers, "complement_ready", lambda spec, d: False)
+    assert model("new") == "bioclip-2.5-huge" and model("nofile") == "bioclip-2"   # kept once decided; impossible: not chosen
+
+
+def test_desktop_installation_downloads_the_advised_model(tmp_path, monkeypatch):
+    from taxonero import worker
+    from taxonero.config import Settings
+    _advised_card(monkeypatch)
+    asked = []
+    monkeypatch.setattr(worker, "models_on_disk", lambda s: False)
+    monkeypatch.setattr("taxonero.megadetector.weights", lambda *a: None)
+    monkeypatch.setattr(worker, "OpenVocabDetector", lambda *a, **k: None)
+    monkeypatch.setattr(worker, "Classifier", lambda **k: asked.append(k["model"]))
+    worker.fetch_models(Settings(_env_file=None, data_dir=tmp_path))
+    assert asked == ["bioclip-2.5-huge"]
+
+
 KILLED = """
 import os, signal, sys
 from pathlib import Path

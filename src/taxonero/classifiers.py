@@ -53,7 +53,13 @@ class Spec:
     complement_species: int = 0
     slowdown: float = 1.0          # time per image compared with BioCLIP 2 (measured on a CPU)
     ram_gb: float = 0.0            # peak memory of the whole application on the CPU (measured)
-    gpu_gb: float = 0.0            # memory advised for the GPU
+    # Hardware advised (advice.py): the only place where these figures are.
+    ram_advised_gb: float = 0.0    # memory of the application, on the CPU
+    ram_with_gpu_gb: float = 0.0   # memory of the application, when a GPU runs the models
+    gpu_gb: float = 0.0            # memory of the GPU (0: not measured)
+    # Both are needed for a model to be advised, and to be the default of a new installation (advice.py).
+    gpu_measured: bool = False     # False: gpu_gb is provisional, not measured on a real card (dev/measure_app.py)
+    better_everywhere: bool = False   # conditions 1 to 3 of dev/evaluate_models.py, on photos that served for no setting
     gpu_batch: float = 1.0         # photos per GPU pass, compared with BioCLIP 2 (hardware.auto_batch)
     temperature: float = 1.0       # divides the logits: above 1, a model too sure of itself is brought back
     species_threshold: float = 0.5
@@ -62,7 +68,7 @@ class Spec:
     traits: bool = True            # sex and life stage reliable with its embeddings (traits.py)
     # Defaults of the settings measured with this model; a value set by the user or the environment comes first.
     defaults: dict = field(default_factory=dict)
-    accuracy: tuple[int, int] = (0, 0)   # right species, photos (same photos for every model: half "tune" of dev/fetch_recent.py)
+    accuracy: tuple[int, int] = (0, 0)   # right species, photos: whole application, same photos for every model (dev/evaluate_models.py)
 
     @property
     def files(self) -> tuple[File, ...]:
@@ -87,7 +93,7 @@ SPECS = {s.id: s for s in (
          weights=File("imageomics/bioclip-2", "open_clip_model.safetensors", 1_710_517_724),
          embeddings=File(_TOL, "embeddings/txt_emb_species.npy", 2_664_821_888, "dataset"),
          names=File(_TOL, "embeddings/txt_emb_species.json", 91_586_174, "dataset"),
-         config=None, dim=768, species=867_455, ram_gb=6.3, accuracy=(411, 569)),
+         config=None, dim=768, species=867_455, ram_gb=6.3, ram_advised_gb=8, better_everywhere=True, accuracy=(375, 563)),
     Spec(id="bioclip-2.5-huge", name="BioCLIP 2.5 Huge", architecture="ViT-H/14", repo=_HUGE,
          weights=File(_HUGE, "open_clip_model.safetensors", 3_944_517_804, None, _HUGE_REV),
          embeddings=File(_TOL, "embeddings/txt_emb_bioclip-2.5-vith14.npy", 3_255_820_416, "dataset", _HUGE_TEXTS),
@@ -99,7 +105,10 @@ SPECS = {s.id: s for s in (
          # proposes at least as many right ones (dev/benchmark_app.py table). Frozen before dev/evaluate_models.py.
          temperature=1.7, species_threshold=0.65, defaults={"auto_confirm_threshold": 0.97},
          # Weights and lists are read at each photo: with 7 GB instead of 8.1, four times slower per photo (dev/measure_app.py).
-         ram_gb=8.1, accuracy=(440, 569)),
+         # GPU: PROVISIONAL, the card and the memory limit the measure is planned with.
+         ram_gb=8.1, ram_advised_gb=10, ram_with_gpu_gb=8, gpu_gb=12, gpu_measured=False,
+         # +3.4 points of exact species, fewer wrong confirmations, but 3 turtles out of 32 and 2 fungi out of 34 lost.
+         better_everywhere=False, accuracy=(394, 563)),
 )}
 
 

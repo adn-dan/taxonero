@@ -75,6 +75,7 @@ select.pill { border: 1px solid var(--line); background: var(--bg); color: var(-
 .server { margin-top: 20px; margin-left: 12px; padding: 12px 14px; border-radius: var(--radius); background: var(--surface-2); font-size: 12px; color: var(--muted); line-height: 1.6; overflow-wrap: anywhere; }
 .server b { color: var(--ink); font-weight: 500; }
 .syncline { margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--line); } .syncline:empty { display: none; }
+.advised { margin: 4px 0; } .advbadge { display: inline-block; margin-right: 6px; padding: 1px 10px; border-radius: 999px; font-size: 12px; font-weight: 500; background: var(--primary-soft); color: var(--primary); }
 .syncbar { height: 4px; margin: 4px 0 2px; border-radius: 2px; background: var(--surface-3); overflow: hidden; }
 .syncbar i { display: block; height: 100%; background: var(--primary); transition: width .4s; }
 .phase { margin-top: 2px; opacity: .6; }   /* analysis phase waiting or done */
