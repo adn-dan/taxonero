@@ -23,6 +23,8 @@ jobs:
         gpu: [cpu, cuda12, cuda13, rocm, xpu]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - name: Every file of the models published
+        run: python3 packaging/check_release.py
       - name: Disk space (GPU images of several GB)
         run: |
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache /usr/local/share/boost \

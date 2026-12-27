@@ -5390,6 +5390,25 @@ def test_species_list_put_there_by_hand(tmp_path, monkeypatch, species_host):
     assert e.value.code == "checksum" and _species_files(tmp_path)["list.npy"] == wrong and not srv.asked
 
 
+@pytest.mark.parametrize("revision, right", [("", False), (None, False), ("main", False), ("0123456789abcdef" * 2 + "01234567", True)])
+def test_no_version_is_built_without_the_revision_of_the_species_list(monkeypatch, revision, right):
+    from dataclasses import replace
+    from taxonero import classifiers
+    root = Path(__file__).parent.parent
+    monkeypatch.syspath_prepend(str(root / "packaging"))
+    import check_release
+    spec = classifiers.get("bioclip-2.5-huge")
+    monkeypatch.setitem(classifiers.SPECS, spec.id, replace(spec, complement=tuple(replace(f, revision=revision) for f in spec.complement)))
+    if right:
+        check_release.check()
+    else:
+        with pytest.raises(SystemExit, match="COMPLEMENT_REVISION"):
+            check_release.check()
+    for name in ("image", "desktop"):
+        assert "packaging/check_release.py" in (root / f".github/workflows/{name}.yml").read_text(encoding="utf-8")
+    assert "check_release.check()" in (root / "packaging/prepare.py").read_text(encoding="utf-8")
+
+
 def test_each_model_has_its_own_calibration(tmp_path):
     """The reviews of the proposals of one model say nothing of the other's confidence. A detection without a model comes
     from BioCLIP 2, the only one before 0.7.0."""

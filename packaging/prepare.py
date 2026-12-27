@@ -17,6 +17,8 @@ import urllib.request
 import zipfile
 from pathlib import Path
 
+import check_release
+
 UV_VERSION = "0.14.0"
 # .sha256 files of the version, published by Astral: to update with UV_VERSION.
 UV_SHA256 = {
@@ -60,6 +62,7 @@ def fetch_uv() -> None:
 
 
 def main() -> None:
+    check_release.check()
     BUILD.mkdir(exist_ok=True)
     shutil.rmtree(BUILD / "wheel", ignore_errors=True)
     subprocess.run([sys.executable, "-m", "pip", "wheel", str(ROOT), "--no-deps", "-w", str(BUILD / "wheel")], check=True)
