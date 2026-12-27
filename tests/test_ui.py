@@ -1826,6 +1826,27 @@ def test_far_tiles_leave_the_page(page):
     assert not page.errors, page.errors
 
 
+def test_long_folder_path_stays_in_the_side_panel(page):
+    """Main source = a folder with a long path: whole in the side panel, on several lines, never past its edge."""
+    path = "/srv/photos/" + "holidays2026" * 8 + "/raw"
+
+    def status(route):
+        s = route.fetch().json()
+        s.update(immich_configured=True, main_configured=True, source="local", source_path=path)
+        route.fulfill(json=s)
+    page.route("**/api/status", status)
+    page.reload()
+    page.wait_for_selector("#server code", state="attached")
+    assert page.text_content("#server code") == path
+    if page.viewport_size["width"] > 850:   # no side panel on a phone
+        inside = page.evaluate("""() => { const r = document.createRange(); r.selectNodeContents(document.querySelector('#server'));
+            const p = document.querySelector('.server').getBoundingClientRect();
+            return [...r.getClientRects()].every(x => x.left >= p.left && x.right <= p.right); }""")
+        assert inside, "the path goes past the edge of the side panel"
+    _no_overflow(page)
+    assert not page.errors, page.errors
+
+
 HUGE = "bioclip-2.5-huge"
 
 
