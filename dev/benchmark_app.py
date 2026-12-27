@@ -8,8 +8,11 @@ thresholds of 2.5 are set on. Half "tune" only.
     python dev/benchmark_app.py report              # calibration, species threshold, auto-confirmation
     python dev/benchmark_app.py top --half          # same names with the text embeddings in half precision, as on a GPU
     python dev/benchmark_app.py half                # what that changes: first names, decisions, auto-confirmations
+    python dev/benchmark_app.py table               # species threshold of 2.5: right, wrong, photos stopped above the species
+    python dev/benchmark_app.py check --photos removed --species 0.45 0.6   # errors on species removed from the 2.5 list
 
-HF_HOME must point to a folder with OWLv2. Results in data/dev/bioclip25/app-tune.
+--photos removed (detect, embed, top, check): photos of dev/fetch_recent.py removed. Nothing is set on them.
+HF_HOME must point to a folder with OWLv2. Results in data/dev/bioclip25/app-<photos>.
 """
 
 import argparse
@@ -29,8 +32,9 @@ from taxonero.autoconfirm import should_auto_confirm
 from taxonero.pipeline import Analyzer, Box, Candidate, Detector, OpenVocabDetector, open_image
 from taxonero.taxonomy import RANKS, Taxonomy, species_name
 
-PHOTOS = photos("tune")
-OUT = DIR / "app-tune"
+SET = "tune"   # --photos
+PHOTOS = photos(SET)
+OUT = DIR / f"app-{SET}"
 MODES = ("always", "fallback")   # OWLv2 on every photo (GPU), or only where MegaDetector finds nothing (CPU)
 TEMPERATURES = [round(.6 + .1 * i, 1) for i in range(15)]
 K = 20
@@ -44,7 +48,7 @@ def detect(args) -> None:
     path = OUT / "boxes.json"
     known = json.loads(path.read_text()) if path.exists() else {}
     md, owl, t0, n = Detector(ROOT / "models/MDV6-apa-rtdetr-e.onnx"), OpenVocabDetector(device="cpu", min_score=.3), time.time(), 0
-    for r in truth("tune"):
+    for r in truth(SET):
         if r["file"] in known:
             continue
         image = open_image((PHOTOS / r["file"]).read_bytes())
@@ -96,7 +100,7 @@ def embed(args) -> None:
     known = dict(np.load(path)) if path.exists() else {}
     tower, scale = vision(args.model)
     t0, n = time.time(), 0
-    for i, r in enumerate(truth("tune")):
+    for i, r in enumerate(truth(SET)):
         todo = {k: im for k, im in crops(r, boxes).items() if k not in known}
         if todo:
             with torch.inference_mode():
@@ -166,7 +170,7 @@ class Decisions:
     """Decisions of the application on every photo, for a model, a temperature and a species threshold."""
 
     def __init__(self):
-        self.rows, self.boxes = truth("tune"), json.loads((OUT / "boxes.json").read_text())
+        self.rows, self.boxes = truth(SET), json.loads((OUT / "boxes.json").read_text())
         self.tx = Known(store.connect(ROOT / "data/bench-cache.sqlite"), user_agent="species-benchmark/0.1",
                         backbone=ROOT / "data/gbif/gbif-backbone.sqlite")
         kingdom = {"Plants": "Plantae", "Fungi": "Fungi"}
@@ -346,15 +350,82 @@ def half(args) -> None:
                   f"same auto-confirmations {n[1]} ({n[2]} in full precision, {n[3]} in half)")
 
 
+def kinds(photos: list[list[Found]]) -> tuple[int, int, int]:
+    """Photos with a species proposed, stopped at the genus or above, without any name."""
+    ranks = [{f.rank for f in p} - {"none"} for p in photos]
+    named = sum("species" in r for r in ranks)
+    return named, sum(bool(r) for r in ranks) - named, sum(not r for r in ranks)
+
+
+def table(args) -> None:
+    """Species threshold of 2.5 at its temperature. A line has nothing adjusted to the photos; the choice of a line has, so
+    it is made on four fifths of the species and judged on the last fifth, five times."""
+    d, t = Decisions(), classifiers.get("bioclip-2.5-huge").temperature
+    grid = [round(.45 + .05 * i, 2) for i in range(8)]
+    ref = {m: d.of("2", m) for m in MODES}
+    found = {th: {m: d.of("2.5", m, t, th) for m in MODES} for th in grid}
+    names = [r["name"] for r, true in zip(d.rows, d.truths) if true and true.rank == "species"]
+    order = list(dict.fromkeys(names))
+    np.random.default_rng(1).shuffle(order)
+    fold = np.array([order.index(n) % 5 for n in names])   # same folds as report
+    part = lambda photos, keep: [p for p, k in zip(photos, keep) if k]
+    right = lambda photos: (lambda n, w: n - w)(*proposed(photos))
+
+    def choose(keep) -> float | None:
+        """Strictest threshold with at least as many right species as BioCLIP 2 in both modes."""
+        return max((th for th in grid if all(right(part(found[th][m], keep)) >= right(part(ref[m], keep)) for m in MODES)), default=None)
+
+    def line(title: str, photos: list) -> None:
+        (n, w), (named, above, nothing) = proposed(photos), kinds(photos)
+        a = confirmed(photos, .85 if title == "BioCLIP 2" else .97)
+        print(f"  {title:18s} right {n - w:4d}   wrong {w:4d} ({100 * rate(n, w):.1f} %)   photos: species {named}, genus or above {above}, "
+              f"no name {nothing}   auto-confirmed {a[0]}, wrong {a[1]}")
+
+    chosen = [choose(fold != k) for k in range(5)]
+    for m in MODES:
+        print(f"OWLv2 {m}, {len(names)} photos")
+        line("BioCLIP 2", ref[m])
+        for th in grid:
+            line(f"2.5 at {th}", found[th][m])
+        if None not in chosen:
+            line("2.5, held-out", [p for k in range(5) for p in part(found[chosen[k]][m], fold == k)])
+        for k in range(5):
+            print(f"    fold {k}: chosen {chosen[k]}, right on the held-out fifth: BioCLIP 2 {right(part(ref[m], fold == k))}, "
+                  + ", ".join(f"{th}: {right(part(found[th][m], fold == k))}" for th in grid))
+    print("chosen on all photos:", choose(np.ones(len(names), bool)))
+
+
+def check(args) -> None:
+    """Wrong species and wrong auto-confirmations with settings already chosen elsewhere."""
+    d, t = Decisions(), classifiers.get("bioclip-2.5-huge").temperature
+    auto = (.97, .98, .99, .995, .999)
+    for m in MODES:
+        ref = d.of("2", m)
+        print(f"OWLv2 {m}, {len(ref)} photos")
+        for title, x, thresholds in [("BioCLIP 2", ref, (.85,))] + [(f"2.5 at {th}", d.of("2.5", m, t, th), auto) for th in args.species]:
+            print(f"  {title:12s} species {text(*proposed(x))}, on {sum(any(f.species and not f.ok for f in p) for p in x)} photos; photos: "
+                  "species {}, genus or above {}, no name {}".format(*kinds(x)))
+            for a in thresholds:
+                print(f"    auto-confirmed at {a}: {text(*confirmed(x, a))}")
+            for f in (f for p in x for f in p if f.sure and f.conf >= thresholds[0]):
+                print(f"      {'right' if f.ok else 'wrong'}: {f.group}, {f.truth} -> {f.first} ({f.conf:.4f}) {f.file}")
+
+
 def main() -> None:
+    global SET, PHOTOS, OUT
     ap = argparse.ArgumentParser()
-    ap.add_argument("step", choices=["detect", "embed", "top", "report", "half"])
+    ap.add_argument("step", choices=["detect", "embed", "top", "report", "half", "table", "check"])
     ap.add_argument("--model", choices=["2", "2.5"], default="2.5")
     ap.add_argument("--names", choices=["shifted", "removed"], default="removed", help="names added to the 2.5 list (benchmark_models.py)")
     ap.add_argument("--half", action="store_true", help="top: text embeddings in half precision")
+    ap.add_argument("--photos", choices=["tune", "removed"], default="tune")
+    ap.add_argument("--species", type=float, nargs="+", default=[.45], help="check: species thresholds of 2.5")
     args = ap.parse_args()
+    if args.photos != "tune" and args.step in ("report", "half", "table"):
+        ap.error("settings are chosen on the first half only")
+    SET, PHOTOS, OUT = args.photos, photos(args.photos), DIR / f"app-{args.photos}"
     OUT.mkdir(parents=True, exist_ok=True)
-    {"detect": detect, "embed": embed, "top": top, "report": report, "half": half}[args.step](args)
+    {"detect": detect, "embed": embed, "top": top, "report": report, "half": half, "table": table, "check": check}[args.step](args)
 
 
 if __name__ == "__main__":
