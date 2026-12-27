@@ -95,8 +95,9 @@ SPECS = {s.id: s for s in (
          config=File(_HUGE, "open_clip_config.json", 560, None, _HUGE_REV),
          dim=1024, species=794_878, complement="bioclip-2.5-huge-species", complement_species=70_872, slowdown=2.0, gpu_batch=0.5,
          # Cross-validated on 569 iNaturalist photos (dev/benchmark_app.py report): the raw confidence of 2.5 is too high; at 0.97
-         # it confirms as many right species as BioCLIP 2 at 0.85, with fewer errors.
-         temperature=1.7, species_threshold=0.45, defaults={"auto_confirm_threshold": 0.97},
+         # it confirms as many right species as BioCLIP 2 at 0.85, with fewer errors. 0.65: strictest species threshold that still
+         # proposes at least as many right ones (dev/benchmark_app.py table). Frozen before dev/evaluate_models.py.
+         temperature=1.7, species_threshold=0.65, defaults={"auto_confirm_threshold": 0.97},
          # Weights and lists are read at each photo: with 7 GB instead of 8.1, four times slower per photo (dev/measure_app.py).
          ram_gb=8.1, accuracy=(440, 569)),
 )}

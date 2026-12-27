@@ -5239,8 +5239,8 @@ def test_0_6_1_trait_models_are_kept_as_those_of_bioclip_2(tmp_path):
 
 
 def test_thresholds_of_2_5_are_its_own():
-    """Same candidate at 0.47 between the two species thresholds: a species for 2.5, not for BioCLIP 2, whose settings
-    have not moved since 0.6.1. The temperature divides the logits."""
+    """Same candidate at 0.6, between the two species thresholds: a species for BioCLIP 2, whose settings have not moved since
+    0.6.1, not for 2.5. The temperature divides the logits. Settings of 2.5 frozen on 2026-12-27, before the final photos."""
     from types import SimpleNamespace
     import torch
     from taxonero import classifiers
@@ -5250,14 +5250,15 @@ def test_thresholds_of_2_5_are_its_own():
     old, huge = classifiers.get("bioclip-2"), classifiers.get("bioclip-2.5-huge")
     assert (old.temperature, old.species_threshold, old.higher_threshold, old.defaults) == (1.0, .5, .7, {})
     assert Settings.model_fields["auto_confirm_threshold"].default == .85 and huge.defaults["auto_confirm_threshold"] > .85
+    assert (huge.temperature, huge.species_threshold, huge.higher_threshold, huge.defaults) == (1.7, .65, .7, {"auto_confirm_threshold": .97})
     lineage = {"kingdom": "Animalia", "phylum": "Chordata", "class": "Aves", "order": "Passeriformes", "family": "Paridae"}
     cands = lambda: [Candidate(name=n, score=p, lineage=lineage | {"genus": n.split()[0], "species": n})
-                     for n, p in (("Parus major", .47), ("Cyanistes caeruleus", .3), ("Periparus ater", .2))]
+                     for n, p in (("Parus major", .6), ("Cyanistes caeruleus", .25), ("Periparus ater", .15))]
     tx = SimpleNamespace(match=lambda *a, **k: None, prefetch_candidates=lambda *a, **k: None, geo=lambda *a, **k: None)
     rank = lambda model: Analyzer(None, None, tx)._decide(
         {"boxes": [Box(0, 0, 1, 1, .9, "animal", "Animalia")], "hints": [], "lat": None, "lon": None, "context": False, "classifier": model},
         [cands()], None)[0].decision.rank
-    assert rank(huge.id) == "species" and rank(old.id) != "species" and rank(None) == rank(old.id)
+    assert rank(old.id) == rank(None) == "species" and rank(huge.id) == "family"
     m = SpeciesModel.__new__(SpeciesModel)
     m._torch, m.device, m.scale, m.spec = torch, "cpu", 100.0, huge
     m.texts, m.hidden = [torch.eye(3)], torch.tensor([], dtype=torch.long)

@@ -29,7 +29,7 @@ from complete_species import DIR
 
 from taxonero import classifiers, store
 from taxonero.autoconfirm import should_auto_confirm
-from taxonero.pipeline import Analyzer, Box, Candidate, Detector, OpenVocabDetector, open_image
+from taxonero.pipeline import Analyzer, Box, Candidate, Detector, OpenVocabDetector, crop, open_image
 from taxonero.taxonomy import RANKS, Taxonomy, species_name
 
 SET = "tune"   # --photos
@@ -79,7 +79,17 @@ def crops(r: dict, boxes: dict) -> dict:
             out[key(r, b)] = im
         if p["context"]:
             out[key(r, None)] = p["image"]
+    k = subject(r, boxes)
+    if k not in out:
+        image, md = open_image((PHOTOS / r["file"]).read_bytes()), boxes[r["file"]]["md"]
+        out[k] = crop(image, Box(**md[0])) if md else image
     return out
+
+
+def subject(r: dict, boxes: dict) -> str:
+    """Key of the main subject as dev/benchmark_models.py cuts it: first box of MegaDetector, otherwise the whole photo."""
+    md = boxes[r["file"]]["md"]
+    return key(r, Box(**md[0]) if md else None)
 
 
 def key(r: dict, b: Box | None) -> str:
@@ -418,11 +428,13 @@ def main() -> None:
     ap.add_argument("--model", choices=["2", "2.5"], default="2.5")
     ap.add_argument("--names", choices=["shifted", "removed"], default="removed", help="names added to the 2.5 list (benchmark_models.py)")
     ap.add_argument("--half", action="store_true", help="top: text embeddings in half precision")
-    ap.add_argument("--photos", choices=["tune", "removed"], default="tune")
+    ap.add_argument("--photos", choices=["tune", "removed", "final"], default="tune")
     ap.add_argument("--species", type=float, nargs="+", default=[.45], help="check: species thresholds of 2.5")
     args = ap.parse_args()
     if args.photos != "tune" and args.step in ("report", "half", "table"):
         ap.error("settings are chosen on the first half only")
+    if args.photos == "final" and args.step == "check":
+        ap.error("the second half is looked at once, by dev/evaluate_models.py")
     SET, PHOTOS, OUT = args.photos, photos(args.photos), DIR / f"app-{args.photos}"
     OUT.mkdir(parents=True, exist_ok=True)
     {"detect": detect, "embed": embed, "top": top, "report": report, "half": half, "table": table, "check": check}[args.step](args)
