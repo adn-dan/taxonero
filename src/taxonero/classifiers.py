@@ -90,9 +90,9 @@ class Spec:
 
 _TOL = "imageomics/TreeOfLife-200M"
 _HUGE = "imageomics/bioclip-2.5-vith14"
-# Revision (40 characters) of the additional species list on Hugging Face. TO FILL once it is published: until then BioCLIP 2.5
-# only works with the two files put there by hand, and packaging/check_release.py refuses to build a version.
-COMPLEMENT_REVISION = ""
+# Revision (40 characters) of the additional species list on Hugging Face. packaging/check_release.py refuses to build a version
+# without it.
+COMPLEMENT_REVISION = "48720d23349a60e0afe2ad895bfabf676f0aa709"
 _COMPLEMENT = "adn-dan/taxonero-species"
 _HUGE_REV, _HUGE_TEXTS = "6e3d04e3d6522012c88181085c5ae666e14c45cd", "5f2dc493b3dc0e544438a04038ab15faa646b749"
 
