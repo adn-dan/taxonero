@@ -194,13 +194,28 @@ written before the measurement:
 1. at least 2 more points of exact species: **yes**, +3.4 points (95 % interval: +0.2 to +6.6);
 2. no more errors in the automatic confirmations: **yes**, 4.8 % instead of 7.1 % (difference from -5.6 to +1.0 points: it
    may be due to chance);
-3. no group of at least 30 photos loses more than 5 points: **no**, turtles 24 then 21 out of 32, fungi 20 then 18 out of 34;
+3. no group of at least 30 photos loses more than 5 points: **no**, turtles -9.4 points, fungi -5.9 points;
 4. the analysis fits in the memory of the advised card: **not measured yet**, the 12 GB shown are provisional.
 
-Exact species per group, BioCLIP 2 then 2.5 (few photos per group, take them as orders of magnitude): birds 54 then 57 out of
-63, mammals 30 then 33 out of 39, lizards and snakes 59 then 60 out of 85, turtles 24 then 21 out of 32, amphibians 40 and 40
-out of 56, bony fish 43 then 48 out of 84, insects 56 then 59 out of 77, arachnids 19 then 23 out of 29, plants 30 then 35 out
-of 64, fungi 20 then 18 out of 34.
+| Exact species, per group | Photos | BioCLIP 2 | BioCLIP 2.5 Huge |
+|---|---|---|---|
+| Birds | 63 | 54 | 57 |
+| Mammals | 39 | 30 | 33 |
+| Lizards and snakes | 85 | 59 | 60 |
+| Turtles | 32 | 24 | 21 |
+| Amphibians | 56 | 40 | 40 |
+| Bony fish | 84 | 43 | 48 |
+| Insects | 77 | 56 | 59 |
+| Arachnids | 29 | 19 | 23 |
+| Plants | 64 | 30 | 35 |
+| Fungi | 34 | 20 | 18 |
+
+The two groups that go down do so by 3 photos (turtles) and 2 photos (fungi). **This does not prove that BioCLIP 2.5 is worse on
+them**: with so few photos, the 95 % interval goes from -26.3 to +6.5 points for turtles, and from -24.5 to +12.5 for fungi. The
+rises of the other groups are just as uncertain. The condition had been written before the measurement, so it applies as it is.
+
+With OWLv2 as fallback (default on a CPU), for information: 386 exact species with BioCLIP 2 and 399 with BioCLIP 2.5 (+2.3
+points, from -0.5 to +5.1), 211 automatic confirmations with 10 wrong and 200 with 6 wrong.
 
 - **The list of names** published with BioCLIP 2.5 has almost no reptiles nor bony fish. Taxonero adds 70,872 names:
   52,362 that were shifted in the list, and 18,510 left out by its authors but accepted by GBIF. The latter were hardly
@@ -714,5 +729,5 @@ Authors, licenses and sources: [docs/screenshots/CREDITS.md](docs/screenshots/CR
 [AGPL-3.0](LICENSE). Any fork or modified version must stay open source, including when it is only
 offered as an online service (the dashboard is a web application).
 
-Models and data keep their own licenses: MegaDetector v6 RT-DETR (Apache 2.0), BioCLIP 2 and 2.5 Huge (MIT), GBIF data
+Models and data keep their own licenses: MegaDetector v6 RT-DETR (Apache 2.0), BioCLIP 2 and 2.5 Huge (MIT), lists of names of TreeOfLife-200M (CC0), GBIF data
 (CC0 / CC-BY depending on the dataset), Wikidata (CC0).

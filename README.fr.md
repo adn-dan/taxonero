@@ -195,14 +195,29 @@ remplir quatre conditions, écrites avant la mesure :
 1. au moins 2 points d'espèces exactes en plus : **oui**, +3,4 points (intervalle à 95 % : +0,2 à +6,6) ;
 2. pas plus d'erreurs dans les validations automatiques : **oui**, 4,8 % au lieu de 7,1 % (écart de -5,6 à +1,0 point : il
    peut être dû au hasard) ;
-3. aucun groupe d'au moins 30 photos ne perd plus de 5 points : **non**, tortues 24 puis 21 sur 32, champignons 20 puis 18
-   sur 34 ;
+3. aucun groupe d'au moins 30 photos ne perd plus de 5 points : **non**, tortues -9,4 points, champignons -5,9 points ;
 4. l'analyse tient dans la mémoire de la carte conseillée : **pas encore mesuré**, les 12 Go affichés sont provisoires.
 
-Espèces exactes par groupe, BioCLIP 2 puis 2.5 (peu de photos par groupe, à prendre comme ordre de grandeur) : oiseaux 54 puis
-57 sur 63, mammifères 30 puis 33 sur 39, lézards et serpents 59 puis 60 sur 85, tortues 24 puis 21 sur 32, amphibiens 40 et
-40 sur 56, poissons osseux 43 puis 48 sur 84, insectes 56 puis 59 sur 77, arachnides 19 puis 23 sur 29, plantes 30 puis 35
-sur 64, champignons 20 puis 18 sur 34.
+| Espèces exactes, par groupe | Photos | BioCLIP 2 | BioCLIP 2.5 Huge |
+|---|---|---|---|
+| Oiseaux | 63 | 54 | 57 |
+| Mammifères | 39 | 30 | 33 |
+| Lézards et serpents | 85 | 59 | 60 |
+| Tortues | 32 | 24 | 21 |
+| Amphibiens | 56 | 40 | 40 |
+| Poissons osseux | 84 | 43 | 48 |
+| Insectes | 77 | 56 | 59 |
+| Arachnides | 29 | 19 | 23 |
+| Plantes | 64 | 30 | 35 |
+| Champignons | 34 | 20 | 18 |
+
+Les deux groupes en baisse le sont de 3 photos (tortues) et 2 photos (champignons). **Cela ne prouve pas que BioCLIP 2.5 y soit
+moins bon** : avec si peu de photos, l'intervalle à 95 % va de -26,3 à +6,5 points pour les tortues, et de -24,5 à +12,5 pour les
+champignons. Les hausses des autres groupes sont tout aussi incertaines. La condition était écrite avant la mesure, elle
+s'applique donc telle quelle.
+
+Avec OWLv2 en repli (par défaut sur processeur), pour information : 386 espèces exactes avec BioCLIP 2 et 399 avec BioCLIP 2.5
+(+2,3 points, de -0,5 à +5,1), 211 validations automatiques dont 10 fausses et 200 dont 6 fausses.
 
 - **La liste de noms** publiée avec BioCLIP 2.5 n'a presque ni reptiles ni poissons osseux. Taxonero ajoute 70 872 noms :
   52 362 qui étaient décalés dans la liste, et 18 510 écartés par ses auteurs mais acceptés par GBIF. Ces derniers sont
@@ -739,4 +754,4 @@ code ne les couvre pas. Auteurs, licences et sources : [docs/screenshots/CREDITS
 est seulement proposé comme service en ligne (le dashboard est une application web).
 
 Les modèles et données gardent leur propre licence : MegaDetector v6 RT-DETR (Apache 2.0),
-BioCLIP 2 et 2.5 Huge (MIT), données GBIF (CC0 / CC-BY selon les jeux), Wikidata (CC0).
+BioCLIP 2 et 2.5 Huge (MIT), listes de noms de TreeOfLife-200M (CC0), données GBIF (CC0 / CC-BY selon les jeux), Wikidata (CC0).
