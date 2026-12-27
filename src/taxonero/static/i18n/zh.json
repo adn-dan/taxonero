@@ -304,6 +304,7 @@
  "models.error.network": "网络或服务器不可用",
  "models.error.memory": "内存不足",
  "models.error.complement": "缺少其补充物种列表",
+ "models.error.checksum": "文件已损坏（校验和错误）",
  "models.error.mismatch": "其文件不匹配",
  "models.error.busy": "正在同步，请稍后再试",
  "models.error.other": "意外错误",

@@ -315,6 +315,7 @@
  "models.error.network": "réseau ou serveur indisponible",
  "models.error.memory": "mémoire insuffisante",
  "models.error.complement": "sa liste d'espèces complémentaire est absente",
+ "models.error.checksum": "un fichier est abîmé (somme de contrôle fausse)",
  "models.error.mismatch": "ses fichiers ne vont pas ensemble",
  "models.error.busy": "une synchronisation est en cours, réessaie dans un moment",
  "models.error.other": "erreur inattendue",

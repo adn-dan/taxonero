@@ -337,6 +337,7 @@
  "models.error.network": "sieć lub serwer niedostępne",
  "models.error.memory": "za mało pamięci",
  "models.error.complement": "brakuje jego uzupełniającej listy gatunków",
+ "models.error.checksum": "plik jest uszkodzony (błędna suma kontrolna)",
  "models.error.mismatch": "jego pliki do siebie nie pasują",
  "models.error.busy": "trwa synchronizacja, spróbuj ponownie za chwilę",
  "models.error.other": "nieoczekiwany błąd",

@@ -1874,7 +1874,7 @@ def test_choice_of_the_identification_model(page):
     def settings(route):
         if route.request.method == "PUT" and "classifier_model" in route.request.post_data:
             sent.append(route.request.post_data_json)
-            state["switch"] = {"state": "downloading", "model": HUGE, "done": 2e9, "total": 7.3e9}
+            state["switch"] = {"state": "downloading", "model": HUGE, "done": 2e9, "total": 7.6e9}
             return route.fulfill(json=page.evaluate("SETS"))
         route.continue_()
     page.route("**/api/models", models)
@@ -1896,7 +1896,7 @@ def test_choice_of_the_identification_model(page):
     assert card.locator("[data-classifier]").is_disabled()
     _no_overflow(page)
     # Refused by the disk: the other model stays, and the page says why.
-    state["switch"] = {"state": "error", "model": HUGE, "code": "disk", "error": "7.3 GB to download, 1.0 GB free"}
+    state["switch"] = {"state": "error", "model": HUGE, "code": "disk", "error": "7.6 GB to download, 1.0 GB free"}
     page.wait_for_selector("#classifiercard .warnline")
     assert "1.0 GB free" in card.inner_text() and "models.error" not in card.inner_text()
     assert card.locator("[data-active=bioclip-2]").is_visible()

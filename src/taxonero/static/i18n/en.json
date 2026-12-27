@@ -315,6 +315,7 @@
  "models.error.network": "network or server unavailable",
  "models.error.memory": "not enough memory",
  "models.error.complement": "its additional species list is missing",
+ "models.error.checksum": "a file is damaged (wrong checksum)",
  "models.error.mismatch": "its files do not go together",
  "models.error.busy": "a synchronization is running, try again in a moment",
  "models.error.other": "unexpected error",

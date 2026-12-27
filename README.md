@@ -176,7 +176,7 @@ confirmation that states the risk, then is respected. It is refused only if impo
 
 | | BioCLIP 2 | BioCLIP 2.5 Huge |
 |---|---|---|
-| Download | ~4.5 GB | ~7.3 GB |
+| Download | ~4.5 GB | ~7.6 GB |
 | Time of the identification step, on a CPU | 1 | about 2 times longer |
 | Memory of the whole application, on a CPU | 6.3 GB | 8.1 GB |
 | Exact species, with the geographic filter | 375 (66.6 %) | 394 (70.0 %) |
@@ -219,7 +219,10 @@ points, from -0.5 to +5.1), 211 automatic confirmations with 10 wrong and 200 wi
 
 - **The list of names** published with BioCLIP 2.5 has almost no reptiles nor bony fish. Taxonero adds 70,872 names:
   52,362 that were shifted in the list, and 18,510 left out by its authors but accepted by GBIF. The latter were hardly
-  tested (105 photos, no plant): 4 were recognized.
+  tested (105 photos, no plant): 4 were recognized. These names are in two files (0.3 GB) downloaded with the model from
+  [adn-dan/taxonero-species](https://huggingface.co/datasets/adn-dan/taxonero-species) (CC BY 4.0), checksum verified at
+  each loading. Without a connection, put them in `models` in the data folder (`./data/models` with Docker). BioCLIP 2.5 is
+  never used without them.
 - **Its own thresholds**: BioCLIP 2.5 is too sure of itself, its confidence is corrected, a species is proposed
   from 0.65 instead of 0.5, and automatic confirmation asks for 0.97 instead of 0.85. A threshold you have set yourself is not changed.
 - **Changing the model analyzes nothing again.** The photos keep their results and are counted as "analyzed by another
@@ -420,7 +423,7 @@ curl -fsSL https://raw.githubusercontent.com/adn-dan/taxonero/main/deploy/truena
 The same program, on your computer, without Docker or a server. Like ComfyUI Desktop or Invoke, the app is a small
 launcher (~35 MB: uv, the program, ExifTool), the same for every machine of a given system; on first launch it
 installs, in the user folder, the PyTorch build matching the detected GPU (a few minutes, ~2 to 5 GB depending on
-the GPU, progress shown in a small window), then the AI models (~5 GB, in the same window; BioCLIP 2.5 Huge only if you choose it, ~7.3 GB). One executable per GPU would have weighed several GB
+the GPU, progress shown in a small window), then the AI models (~5 GB, in the same window; BioCLIP 2.5 Huge only if you choose it, ~7.6 GB). One executable per GPU would have weighed several GB
 (CUDA PyTorch) and exceeded the 2 GB per-file limit of GitHub releases.
 
 | Detected GPU | Windows | Linux | PyTorch installed |
@@ -729,5 +732,6 @@ Authors, licenses and sources: [docs/screenshots/CREDITS.md](docs/screenshots/CR
 [AGPL-3.0](LICENSE). Any fork or modified version must stay open source, including when it is only
 offered as an online service (the dashboard is a web application).
 
-Models and data keep their own licenses: MegaDetector v6 RT-DETR (Apache 2.0), BioCLIP 2 and 2.5 Huge (MIT), lists of names of TreeOfLife-200M (CC0), GBIF data
+Models and data keep their own licenses: MegaDetector v6 RT-DETR (Apache 2.0), BioCLIP 2 and 2.5 Huge (MIT), lists of names of TreeOfLife-200M (CC0),
+additional species list of Taxonero (CC BY 4.0, "adn-dan, Taxonero"), GBIF data
 (CC0 / CC-BY depending on the dataset), Wikidata (CC0).

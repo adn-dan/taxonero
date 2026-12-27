@@ -5,9 +5,12 @@ proposed is never mixed with what the other did: detections remember their model
 thresholds and calibration are its own. A detection without a model comes from BioCLIP 2, the only one before 0.7.0.
 """
 
+import errno
+import hashlib
 import json
 import logging
 import shutil
+import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -32,7 +35,8 @@ class File:
     path: str
     size: int
     kind: str | None = None        # Hugging Face repository type (None: a model)
-    revision: str | None = None    # None: the current one, as pybioclip asks for it (BioCLIP 2)
+    revision: str | None = None    # None: the current one, as pybioclip asks for it (BioCLIP 2); "": not published yet
+    sha256: str = ""               # checked at each loading (files of the complement)
 
 
 @dataclass(frozen=True)
@@ -48,8 +52,8 @@ class Spec:
     dim: int                       # size of the embeddings
     species: int                   # names in the published list
     # Names missing from the published list (for 2.5: 52,362 shifted ones and 18,510 left out by its authors that GBIF
-    # accepts as species), in DATA_DIR/models/<complement>.json and .npy (see species_model.py).
-    complement: str | None = None
+    # accepts as species): names, then embeddings, in DATA_DIR/models (see species_model.py). Downloaded, or put there by hand.
+    complement: tuple[File, ...] = ()
     complement_species: int = 0
     slowdown: float = 1.0          # time per image compared with BioCLIP 2 (measured on a CPU)
     ram_gb: float = 0.0            # peak memory of the whole application on the CPU (measured)
@@ -76,7 +80,7 @@ class Spec:
 
     @property
     def download_gb(self) -> float:
-        return round(sum(f.size for f in self.files) / 1e9, 1)
+        return round(sum(f.size for f in self.files + self.complement) / 1e9, 1)
 
     @property
     def analyzer_id(self) -> str:
@@ -86,6 +90,10 @@ class Spec:
 
 _TOL = "imageomics/TreeOfLife-200M"
 _HUGE = "imageomics/bioclip-2.5-vith14"
+# Revision (40 characters) of the additional species list on Hugging Face. TO FILL once it is published: until then BioCLIP 2.5
+# only works with the two files put there by hand, and packaging/check_release.py refuses to build a version.
+COMPLEMENT_REVISION = ""
+_COMPLEMENT = "adn-dan/taxonero-species"
 _HUGE_REV, _HUGE_TEXTS = "6e3d04e3d6522012c88181085c5ae666e14c45cd", "5f2dc493b3dc0e544438a04038ab15faa646b749"
 
 SPECS = {s.id: s for s in (
@@ -99,7 +107,12 @@ SPECS = {s.id: s for s in (
          embeddings=File(_TOL, "embeddings/txt_emb_bioclip-2.5-vith14.npy", 3_255_820_416, "dataset", _HUGE_TEXTS),
          names=File(_TOL, "embeddings/txt_emb_bioclip-2.5-vith14.json", 84_142_188, "dataset", _HUGE_TEXTS),
          config=File(_HUGE, "open_clip_config.json", 560, None, _HUGE_REV),
-         dim=1024, species=794_878, complement="bioclip-2.5-huge-species", complement_species=70_872, slowdown=2.0, gpu_batch=0.5,
+         dim=1024, species=794_878, slowdown=2.0, gpu_batch=0.5,
+         complement=(File(_COMPLEMENT, "bioclip-2.5-huge-species.json", 7_180_574, "dataset", COMPLEMENT_REVISION,
+                          "2a183b1e6129823addc985e3d2ab167a8fed602ef277b62dc2c7fb9bc2c44679"),
+                     File(_COMPLEMENT, "bioclip-2.5-huge-species.npy", 290_291_840, "dataset", COMPLEMENT_REVISION,
+                          "fd9f7df1c1d216c1b1ac6d1ac0d2d89b6c9a42fed5d99eef26f10c585c8800e3")),
+         complement_species=70_872,
          # Cross-validated on 569 iNaturalist photos (dev/benchmark_app.py report): the raw confidence of 2.5 is too high; at 0.97
          # it confirms as many right species as BioCLIP 2 at 0.85, with fewer errors. 0.65: strictest species threshold that still
          # proposes at least as many right ones (dev/benchmark_app.py table). Frozen before dev/evaluate_models.py.
@@ -129,16 +142,17 @@ def cached(f: File) -> str | None:
     return path if isinstance(path, str) else None
 
 
-def complement_paths(spec: Spec, data_dir: Path) -> tuple[Path, Path] | None:
-    if not spec.complement:
-        return None
-    base = data_dir / "models" / spec.complement
-    return base.with_name(base.name + ".json"), base.with_name(base.name + ".npy")
+def complement_paths(spec: Spec, data_dir: Path) -> tuple[Path, ...] | None:
+    return tuple(data_dir / "models" / f.path for f in spec.complement) or None
 
 
 def complement_ready(spec: Spec, data_dir: Path) -> bool:
-    paths = complement_paths(spec, data_dir)
-    return paths is None or all(p.exists() for p in paths)
+    return all(p.exists() for p in complement_paths(spec, data_dir) or ())
+
+
+def obtainable(spec: Spec, data_dir: Path) -> bool:
+    """Its additional list is there, or published."""
+    return complement_ready(spec, data_dir) or all(f.revision for f in spec.complement)
 
 
 def on_disk(spec: Spec, data_dir: Path) -> bool:
@@ -150,23 +164,120 @@ def fetch(f: File, tqdm_class=None) -> str:
     return cached(f) or hf_hub_download(f.repo, f.path, repo_type=f.kind, revision=f.revision, tqdm_class=tqdm_class)
 
 
-def download(spec: Spec, data_dir: Path, progress: Callable[[int, int], None] = lambda done, total: None) -> None:
-    """Every file of a model, with its progress in bytes. Refused beforehand if the disk is too small."""
-    if not complement_ready(spec, data_dir):
-        # Not published yet: put there by hand (dev/complete_species.py export).
-        raise ModelFiles("complement", f"species list of {spec.name} incomplete: {' and '.join(p.name for p in complement_paths(spec, data_dir))} "
-                                       f"missing from {data_dir / 'models'}")
-    todo = [f for f in spec.files if not cached(f)]
-    total, state = sum(f.size for f in todo), {"done": 0}
-    if not todo:
-        return
+def _sha256(path: Path) -> str:
+    with open(path, "rb") as f:
+        return hashlib.file_digest(f, "sha256").hexdigest()
+
+
+def _intact(f: File, path: Path) -> bool:
+    return path.exists() and path.stat().st_size == f.size and _sha256(path) == f.sha256
+
+
+def _part(path: Path) -> Path:
+    return path.with_name(path.name + ".part")
+
+
+def _size(path: Path) -> int:
+    return path.stat().st_size if path.exists() else 0
+
+
+RETRY_S = 2.0
+
+
+def _receive(f: File, part: Path, seen: Callable[[int], None]) -> None:
+    """The file into part, going on from what is already there, also after a cut. Given up after three attempts in a row
+    that bring nothing."""
+    import httpx
     from huggingface_hub import constants
-    folder = Path(constants.HF_HUB_CACHE)
+    url = f"{constants.ENDPOINT}/datasets/{f.repo}/resolve/{f.revision}/{f.path}"
+    if _size(part) > f.size:
+        part.unlink()
+    failed = 0
+    while (have := _size(part)) < f.size:
+        start, why = have, "cut"
+        try:
+            # identity: a compressed answer could not be resumed in the middle.
+            with httpx.stream("GET", url, follow_redirects=True, timeout=httpx.Timeout(30, read=60),
+                              headers={"User-Agent": "taxonero", "Accept-Encoding": "identity", "Range": f"bytes={have}-"}) as r:
+                if r.status_code in (401, 403, 404, 410):   # 401: what Hugging Face answers for a repository that does not exist
+                    raise ModelFiles("complement", f"{f.path} not found on the server ({r.status_code})")
+                r.raise_for_status()
+                if r.status_code != 206:   # server that does not resume: from the start
+                    have = 0
+                with open(part, "ab" if have else "wb") as out:
+                    for chunk in r.iter_bytes():   # as received: a fixed size would lose the last ones at a cut
+                        out.write(chunk)
+                        have += len(chunk)
+                        seen(min(have, f.size))
+                        if have > f.size:   # not the expected file: refused by its checksum
+                            return
+        except (httpx.HTTPError, httpx.StreamError) as e:
+            why = str(e) or type(e).__name__
+        except OSError as e:
+            if e.errno != errno.ENOSPC:
+                raise
+            part.unlink(missing_ok=True)   # do not leave the disk full
+            raise ModelFiles("disk", f"{f.path}: {e}") from e
+        if _size(part) >= f.size:
+            return
+        failed = 0 if _size(part) > start else failed + 1
+        if failed == 3:
+            raise ModelFiles("network", f"{f.path}: {why}")
+        time.sleep(RETRY_S)
+
+
+def _fetch_checked(f: File, dest: Path, seen: Callable[[int], None]) -> None:
+    """A file of the complement: only takes its place once its checksum is right. Wrong: downloaded a second time, then
+    refused. A damaged file already there is replaced, never deleted before that."""
+    from huggingface_hub import constants
+    if constants.HF_HUB_OFFLINE or not f.revision:
+        why = "damaged (unexpected checksum)" if dest.exists() else "missing"
+        raise ModelFiles("checksum" if dest.exists() else "complement", f"{dest.name} {why}: to put in {dest.parent}")
+    log.info("downloading %s", f.path)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    part = _part(dest)
+    for _ in range(2):
+        _receive(f, part, seen)
+        if _intact(f, part):
+            part.replace(dest)
+            return
+        log.warning("%s: unexpected checksum, deleted", part.name)
+        part.unlink()
+    raise ModelFiles("checksum", f"{f.path}: unexpected checksum, twice")
+
+
+def _existing(folder: Path) -> Path:
     while not folder.exists() and folder != folder.parent:
         folder = folder.parent
-    free = shutil.disk_usage(folder).free
-    if free < total + 5e8:
-        raise ModelFiles("disk", f"{total / 1e9:.1f} GB to download, {free / 1e9:.1f} GB free")
+    return folder
+
+
+def download(spec: Spec, data_dir: Path, progress: Callable[[int, int], None] = lambda done, total: None) -> None:
+    """Every file of a model, with its progress in bytes. Refused beforehand if the disk is too small. The complement first:
+    small, and the model is not used without it. Its checksum is verified at each call, also when put there by hand."""
+    extra = [(f, p) for f, p in zip(spec.complement, complement_paths(spec, data_dir) or (), strict=True) if not _intact(f, p)]
+    todo = [f for f in spec.files if not cached(f)]
+    total, state = sum(f.size for f in todo) + sum(f.size for f, _ in extra), {"done": 0}
+    if not total:
+        return
+    from huggingface_hub import constants
+    need: dict[int, tuple[Path, int]] = {}   # per disk: the complement and the other files may be on two of them
+    for folder, size in [(Path(constants.HF_HUB_CACHE), sum(f.size for f in todo)),
+                         (data_dir / "models", sum(max(0, f.size - _size(_part(p))) for f, p in extra))]:
+        folder = _existing(folder)
+        disk = folder.stat().st_dev
+        need[disk] = folder, need.get(disk, (folder, 0))[1] + size
+    for folder, size in need.values():
+        free = shutil.disk_usage(folder).free
+        if size and free < size + 5e8:
+            raise ModelFiles("disk", f"{size / 1e9:.1f} GB to download, {free / 1e9:.1f} GB free")
+    for f, path in extra:
+        before = state["done"]
+        _fetch_checked(f, path, lambda have, before=before: progress(before + have, total))
+        state["done"] = before + f.size
+        progress(state["done"], total)
+    if not todo:
+        return
     from tqdm.auto import tqdm
 
     for f in todo:

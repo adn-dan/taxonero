@@ -315,6 +315,7 @@
  "models.error.network": "netwerk of server niet beschikbaar",
  "models.error.memory": "niet genoeg geheugen",
  "models.error.complement": "de aanvullende soortenlijst ontbreekt",
+ "models.error.checksum": "een bestand is beschadigd (onjuiste controlesom)",
  "models.error.mismatch": "de bestanden horen niet bij elkaar",
  "models.error.busy": "er loopt een synchronisatie, probeer het zo opnieuw",
  "models.error.other": "onverwachte fout",

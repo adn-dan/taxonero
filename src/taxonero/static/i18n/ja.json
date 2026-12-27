@@ -304,6 +304,7 @@
  "models.error.network": "ネットワークまたはサーバーを利用できません",
  "models.error.memory": "メモリが不足しています",
  "models.error.complement": "補足の種リストがありません",
+ "models.error.checksum": "ファイルが破損しています（チェックサム不一致）",
  "models.error.mismatch": "ファイルの組み合わせが正しくありません",
  "models.error.busy": "同期の実行中です。しばらくしてからもう一度お試しください",
  "models.error.other": "予期しないエラー",

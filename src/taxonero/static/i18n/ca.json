@@ -326,6 +326,7 @@
  "models.error.network": "xarxa o servidor no disponible",
  "models.error.memory": "memòria insuficient",
  "models.error.complement": "falta la seva llista d'espècies complementària",
+ "models.error.checksum": "un fitxer està malmès (suma de verificació incorrecta)",
  "models.error.mismatch": "els seus fitxers no es corresponen",
  "models.error.busy": "hi ha una sincronització en curs, torna-ho a provar d'aquí a un moment",
  "models.error.other": "error inesperat",

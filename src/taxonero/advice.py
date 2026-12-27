@@ -51,4 +51,4 @@ def default_model(s: Settings) -> str:
     if not any(x.gpu_measured and x.better_everywhere for x in classifiers.SPECS.values() if x.id != classifiers.DEFAULT):
         return classifiers.DEFAULT
     model = recommend(hardware.describe(s.device), hardware.memory_limit_gb())["model"]
-    return model if classifiers.complement_ready(classifiers.get(model), s.data_dir) else classifiers.DEFAULT
+    return model if classifiers.obtainable(classifiers.get(model), s.data_dir) else classifiers.DEFAULT

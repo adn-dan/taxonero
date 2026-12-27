@@ -326,6 +326,7 @@
  "models.error.network": "rede ou servidor indisponível",
  "models.error.memory": "memória insuficiente",
  "models.error.complement": "falta a sua lista de espécies complementar",
+ "models.error.checksum": "um ficheiro está danificado (soma de verificação errada)",
  "models.error.mismatch": "os seus ficheiros não correspondem entre si",
  "models.error.busy": "há uma sincronização em curso, tenta de novo daqui a pouco",
  "models.error.other": "erro inesperado",

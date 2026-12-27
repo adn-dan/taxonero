@@ -315,6 +315,7 @@
  "models.error.network": "nätverket eller servern är inte tillgänglig",
  "models.error.memory": "inte tillräckligt med minne",
  "models.error.complement": "dess kompletterande artlista saknas",
+ "models.error.checksum": "en fil är skadad (fel kontrollsumma)",
  "models.error.mismatch": "dess filer hör inte ihop",
  "models.error.busy": "en synkronisering pågår, försök igen om en stund",
  "models.error.other": "oväntat fel",

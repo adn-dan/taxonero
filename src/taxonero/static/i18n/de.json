@@ -315,6 +315,7 @@
  "models.error.network": "Netzwerk oder Server nicht erreichbar",
  "models.error.memory": "nicht genug Arbeitsspeicher",
  "models.error.complement": "seine ergänzende Artenliste fehlt",
+ "models.error.checksum": "eine Datei ist beschädigt (falsche Prüfsumme)",
  "models.error.mismatch": "seine Dateien passen nicht zusammen",
  "models.error.busy": "eine Synchronisierung läuft, versuche es gleich noch einmal",
  "models.error.other": "unerwarteter Fehler",

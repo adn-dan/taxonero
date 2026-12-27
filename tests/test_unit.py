@@ -5186,18 +5186,208 @@ def test_not_enough_disk_is_said_before_downloading(tmp_path, monkeypatch):
     from collections import namedtuple
     from taxonero import classifiers
     monkeypatch.setattr(classifiers, "cached", lambda f: None)
+    monkeypatch.setattr("huggingface_hub.constants.HF_HUB_CACHE", str(tmp_path / "hf"))   # same disk as the data
     monkeypatch.setattr(classifiers, "fetch", lambda *a, **k: pytest.fail("downloaded"))
     monkeypatch.setattr(classifiers.shutil, "disk_usage", lambda p: namedtuple("U", "total used free")(9e9, 8e9, 1e9))
     spec = classifiers.get("bioclip-2.5-huge")
-    with pytest.raises(classifiers.ModelFiles) as e:   # additional list not there: nothing downloaded for nothing
+    with pytest.raises(classifiers.ModelFiles, match="7.6 GB to download, 1.0 GB free") as e:
+        classifiers.download(spec, tmp_path)
+    assert e.value.code == "disk"
+
+
+@pytest.fixture
+def species_host(tmp_path, monkeypatch):
+    """Local server in the place of Hugging Face, with a small complement: (spec, server). server.cuts: number of answers cut in the
+    middle; server.status: refusal; server.resumes: False if it ignores Range; server.asked: Range of each request."""
+    import hashlib
+    import threading
+    from dataclasses import replace
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+    from huggingface_hub import constants
+    from taxonero import classifiers
+    files = {"list.json": b'{"names": []}' * 1000, "list.npy": bytes(range(256)) * 20000}
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+
+        def do_GET(self):
+            srv = self.server
+            srv.asked.append((self.path, self.headers["Range"]))
+            if srv.status:
+                return self.send_error(srv.status)
+            data = srv.files[self.path.rsplit("/", 1)[1]]
+            start = int(self.headers["Range"][6:-1]) if srv.resumes else 0
+            self.send_response(206 if srv.resumes else 200)
+            self.send_header("Content-Length", str(len(data) - start))
+            self.end_headers()
+            rest = data[start:]
+            if srv.cuts:
+                srv.cuts -= 1
+                rest = rest[:len(rest) // 2]
+                self.close_connection = True
+            try:
+                self.wfile.write(rest)
+            except ConnectionError:   # the client gave up (full disk)
+                pass
+
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    srv.files, srv.cuts, srv.status, srv.resumes, srv.asked = dict(files), 0, 0, True, []
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    monkeypatch.setattr(constants, "ENDPOINT", f"http://127.0.0.1:{srv.server_port}")
+    monkeypatch.setattr(constants, "HF_HUB_OFFLINE", False)
+    monkeypatch.setattr(classifiers, "RETRY_S", 0)
+    monkeypatch.setattr(classifiers, "cached", lambda f: "there")   # the other files of the model
+    spec = replace(classifiers.get("bioclip-2.5-huge"), complement=tuple(
+        classifiers.File("adn-dan/taxonero-species", n, len(d), "dataset", "a" * 40, hashlib.sha256(d).hexdigest()) for n, d in files.items()))
+    monkeypatch.setitem(classifiers.SPECS, spec.id, spec)
+    yield spec, srv
+    srv.shutdown()
+    srv.server_close()
+
+
+def _species_files(tmp_path):
+    return {p.name: p.read_bytes() for p in (tmp_path / "models").glob("*")}
+
+
+@pytest.mark.parametrize("resumes", [True, False])
+def test_species_list_cut_then_resumed(tmp_path, species_host, resumes):
+    from taxonero import classifiers
+    spec, srv = species_host
+    srv.cuts, srv.resumes, seen = 1, resumes, []
+    classifiers.download(spec, tmp_path, lambda done, total: seen.append((done, total)))
+    assert _species_files(tmp_path) == srv.files
+    size = len(srv.files["list.json"])
+    assert srv.asked[0] == ("/datasets/adn-dan/taxonero-species/resolve/" + "a" * 40 + "/list.json", "bytes=0-")
+    assert [r for _, r in srv.asked] == ["bytes=0-", f"bytes={size // 2}-", "bytes=0-"]   # the second one goes on
+    total = sum(map(len, srv.files.values()))
+    assert seen[-1] == (total, total) and max(d for d, _ in seen) == total
+    srv.asked.clear()
+    classifiers.download(spec, tmp_path)
+    assert not srv.asked   # there and right: nothing asked again
+
+
+def test_species_list_resumed_after_a_failure(tmp_path, species_host):
+    """Connection lost for good: said, what arrived is kept, and the next attempt goes on from there."""
+    from taxonero import classifiers
+    spec, srv = species_host
+    classifiers._part(tmp_path / "models/list.json").parent.mkdir()
+    classifiers._part(tmp_path / "models/list.json").write_bytes(srv.files["list.json"][:700])
+    srv.status = 503
+    with pytest.raises(classifiers.ModelFiles) as e:
+        classifiers.download(spec, tmp_path)
+    assert e.value.code == "network" and len(srv.asked) == 3 and set(_species_files(tmp_path)) == {"list.json.part"}
+    srv.status = 0
+    srv.asked.clear()
+    classifiers.download(spec, tmp_path)
+    assert srv.asked[0][1] == "bytes=700-" and _species_files(tmp_path) == srv.files
+
+
+def test_species_list_with_a_wrong_checksum_is_never_used(tmp_path, species_host):
+    from taxonero import classifiers
+    spec, srv = species_host
+    good = srv.files["list.npy"]
+    srv.files["list.npy"] = b"x" * len(good)
+    with pytest.raises(classifiers.ModelFiles) as e:
+        classifiers.download(spec, tmp_path)
+    assert e.value.code == "checksum" and [p[-8:] for p, _ in srv.asked].count("list.npy") == 2
+    assert set(_species_files(tmp_path)) == {"list.json"} and not classifiers.complement_ready(spec, tmp_path)
+    # A wrong beginning kept from before: thrown away, then downloaded whole.
+    srv.files["list.npy"] = good
+    classifiers._part(tmp_path / "models/list.npy").write_bytes(b"x" * 1000)
+    classifiers.download(spec, tmp_path)
+    assert _species_files(tmp_path) == srv.files
+    # Damaged on the disk since: replaced at the next loading.
+    (tmp_path / "models/list.npy").write_bytes(b"y" * len(good))
+    classifiers.download(spec, tmp_path)
+    assert _species_files(tmp_path) == srv.files
+
+
+@pytest.mark.parametrize("status", [401, 404])
+def test_species_list_absent_from_the_server(tmp_path, monkeypatch, species_host, status):
+    """Change refused before the large files, BioCLIP 2 kept, and the reason is given."""
+    from taxonero import classifiers
+    _, srv = species_host
+    srv.status, real = status, classifiers.download
+    s, w = _local_worker(tmp_path)
+    _loadable(w, monkeypatch)
+    monkeypatch.setattr(classifiers, "download", real)
+    monkeypatch.setattr(classifiers, "cached", lambda f: None)
+    monkeypatch.setattr(classifiers, "fetch", lambda *a, **k: pytest.fail("large file downloaded"))
+    monkeypatch.setattr(classifiers.shutil, "disk_usage", lambda p: type("U", (), {"free": 1e12}))
+    w.change_classifier("bioclip-2.5-huge")
+    got = _wait_switch(w)
+    assert (got["state"], got["code"]) == ("error", "complement") and str(status) in got["error"]
+    assert s.classifier_model == "bioclip-2" and len(srv.asked) == 1
+
+
+def test_species_list_lost_with_the_model_in_use(tmp_path, monkeypatch, species_host):
+    """2.5 already chosen, its list gone and no network: the analysis goes on with BioCLIP 2, and it is said."""
+    from types import SimpleNamespace
+    from taxonero import classifiers, hardware
+    _, srv = species_host
+    srv.status = 503
+    s, w = _local_worker(tmp_path, classifier_model="bioclip-2.5-huge")
+    monkeypatch.setattr(hardware, "resolve", lambda *a, **k: ("cpu", "cpu_chosen"))
+
+    def load(device):
+        if w.s.classifier_model != "bioclip-2":
+            classifiers.download(classifiers.get(w.s.classifier_model), w.s.data_dir)
+        return SimpleNamespace(classifier=SimpleNamespace(id=w.s.classifier_model), timings={})
+    monkeypatch.setattr(w, "_load_models", load)
+    w._analyzer, w._device = None, None
+    assert w.analyzer.classifier.id == "bioclip-2" and (w.switch["state"], w.switch["code"]) == ("error", "network")
+
+
+def test_species_list_and_a_full_disk(tmp_path, monkeypatch, species_host):
+    """Too small: refused before asking for anything. Filled up on the way: said, and nothing half-written stays."""
+    import builtins
+    from taxonero import classifiers
+    spec, srv = species_host
+    usage = classifiers.shutil.disk_usage
+    monkeypatch.setattr(classifiers.shutil, "disk_usage", lambda p: type("U", (), {"free": 1e8}))
+    with pytest.raises(classifiers.ModelFiles) as e:
+        classifiers.download(spec, tmp_path)
+    assert e.value.code == "disk" and not srv.asked
+    monkeypatch.setattr(classifiers.shutil, "disk_usage", usage)
+    real = builtins.open
+
+    def full(path, mode="r", *a, **k):
+        f = real(path, mode, *a, **k)
+        if str(path).endswith("list.npy.part") and mode in ("ab", "wb"):
+            class Full:
+                __enter__ = lambda self: self
+                __exit__ = lambda self, *a: f.close()
+
+                def write(self, data):
+                    f.write(data[:10])
+                    raise OSError(28, "No space left on device")
+            return Full()
+        return f
+    monkeypatch.setattr(builtins, "open", full)
+    with pytest.raises(classifiers.ModelFiles) as e:
+        classifiers.download(spec, tmp_path)
+    assert e.value.code == "disk" and set(_species_files(tmp_path)) == {"list.json"}
+
+
+def test_species_list_put_there_by_hand(tmp_path, monkeypatch, species_host):
+    """Computer without a connection: the two files copied to data/models are enough. A wrong one is refused, not deleted."""
+    from huggingface_hub import constants
+    from taxonero import classifiers
+    spec, srv = species_host
+    monkeypatch.setattr(constants, "HF_HUB_OFFLINE", True)
+    with pytest.raises(classifiers.ModelFiles, match="missing: to put in") as e:
         classifiers.download(spec, tmp_path)
     assert e.value.code == "complement"
     (tmp_path / "models").mkdir()
-    for p in classifiers.complement_paths(spec, tmp_path):
-        p.write_bytes(b"")
-    with pytest.raises(classifiers.ModelFiles, match="7.3 GB to download, 1.0 GB free") as e:
+    for n, data in srv.files.items():
+        (tmp_path / "models" / n).write_bytes(data)
+    classifiers.download(spec, tmp_path)
+    wrong = b"z" * len(srv.files["list.npy"])
+    (tmp_path / "models/list.npy").write_bytes(wrong)
+    with pytest.raises(classifiers.ModelFiles) as e:
         classifiers.download(spec, tmp_path)
-    assert e.value.code == "disk"
+    assert e.value.code == "checksum" and _species_files(tmp_path)["list.npy"] == wrong and not srv.asked
 
 
 def test_each_model_has_its_own_calibration(tmp_path):
@@ -5428,7 +5618,7 @@ def test_only_a_new_installation_takes_the_advised_model(tmp_path, monkeypatch):
     assert model("old") == model("old") == "bioclip-2"
     assert model("env", classifier_model="bioclip-2") == "bioclip-2"      # CLASSIFIER_MODEL comes before the advice
     assert model("new") == "bioclip-2.5-huge"
-    monkeypatch.setattr(classifiers, "complement_ready", lambda spec, d: False)
+    monkeypatch.setattr(classifiers, "obtainable", lambda spec, d: False)
     assert model("new") == "bioclip-2.5-huge" and model("nofile") == "bioclip-2"   # kept once decided; impossible: not chosen
 
 
