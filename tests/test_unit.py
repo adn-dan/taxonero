@@ -5944,3 +5944,29 @@ def test_outdated_requeue_keeps_the_results_of_the_other_photos(tmp_path):
     left = lambda: [r[0] for r in w.db.execute("SELECT asset_id FROM inferred")]
     assert requeue(w.db, "outdated", classifiers.DEFAULT) == 1 and left() == [waiting]
     assert requeue(w.db, "all") == 2 and left() == []
+
+
+def test_addresses_with_wrong_passwords_are_forgotten(tmp_path, monkeypatch):
+    from types import SimpleNamespace as N
+    from fastapi import HTTPException
+    from fastapi.security import HTTPBasicCredentials
+    from taxonero.web import context
+    s, w = _local_worker(tmp_path)
+    s.dashboard_password, s.dashboard_no_auth = "right", False
+    monkeypatch.setattr(context, "AUTH_ADDRESSES", 50)
+    clock = [1000.0]
+    monkeypatch.setattr(context, "time", N(monotonic=lambda: clock[0], time=time.time))
+    auth = context.make_context(s, w, False).auth
+    failures = next(c.cell_contents for c in auth.__closure__ if isinstance(c.cell_contents, dict))
+
+    def attempt(ip, password="wrong"):
+        try:
+            return auth(N(client=N(host=ip)), HTTPBasicCredentials(username="nature", password=password))
+        except HTTPException as e:
+            return e.status_code
+    for i in range(300):
+        clock[0] += 1
+        assert attempt(f"2001:db8::{i:x}") == 401
+    assert len(failures) <= 62                                     # those of the last minute
+    assert [attempt("192.0.2.1") for _ in range(11)] == [401] * 10 + [429]   # the limit still holds
+    assert attempt("192.0.2.1", "right") == 429 and attempt("192.0.2.2", "right") is None

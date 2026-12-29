@@ -26,6 +26,7 @@ log = logging.getLogger(__name__)
 # Wrong passwords tolerated per IP address over AUTH_WINDOW seconds (see auth).
 AUTH_MAX_FAILURES = 10
 AUTH_WINDOW = 60
+AUTH_ADDRESSES = 1000   # beyond, the addresses whose failures are all older than AUTH_WINDOW are forgotten
 
 
 def fail(status: int, code: str, message: str, **params):
@@ -110,6 +111,9 @@ def make_context(s: Settings, w: Worker, desktop: bool) -> SimpleNamespace:
             if creds:   # without credentials: first browser request, before the login window
                 with failures_lock:
                     failures.setdefault(ip, []).append(now)
+                    if len(failures) > AUTH_ADDRESSES:
+                        for k in [k for k, v in failures.items() if now - v[-1] >= AUTH_WINDOW]:
+                            del failures[k]
             raise HTTPException(401, headers={"WWW-Authenticate": 'Basic realm="taxonero"'})
 
     def taxon(key: int | None) -> dict | None:
