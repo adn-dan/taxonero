@@ -42,7 +42,7 @@
   <div id="topprog" hidden><i></i></div>
   <div class="logo"><img src="static/logo.svg" alt=""><span>Taxonero</span></div>
   <button class="navback" id="b-back" disabled><svg class="ic"><use href="#i-back"/></svg><span id="b-back-l"></span></button>
-  <label class="search"><svg class="ic"><use href="#i-search"/></svg><input id="gsearch" data-i18n-ph="top.search"></label>
+  <label class="search"><svg class="ic"><use href="#i-search"/></svg><input id="gsearch" data-i18n-ph="top.search" data-i18n-aria="top.search"></label>
   <div class="right">
     <button class="iconbtn" id="b-undo" hidden data-i18n-title="viewer.undo"><svg class="ic"><use href="#i-undo"/></svg></button>
     <button class="iconbtn" id="b-pause" hidden aria-pressed="false"><svg class="ic"><use href="#i-pause"/></svg></button>
@@ -117,6 +117,7 @@
   <div class="body" id="wikibody"></div>
 </aside>
 <div id="tip"></div>
+<div id="live" role="status"></div>
 <dialog id="taxpick"></dialog>
 <dialog id="keyshelp" aria-labelledby="kh-title"></dialog>
 

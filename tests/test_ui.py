@@ -1962,3 +1962,25 @@ def test_synonym_shown_with_its_accepted_name(page):
     page.wait_for_selector("#tp-res [data-key]")
     assert page.inner_text("#tp-res [data-key]").startswith("Trichoglossus moluccanus → Trichoglossus haematodus moluccanus")
     _no_overflow(page)
+
+
+def test_failed_sync_says_so_and_messages_reach_screen_readers(page):
+    page.route("**/api/sync", lambda r: r.fulfill(status=500, body="boom"))
+    page.evaluate("$('#b-sync').onclick()")
+    page.wait_for_selector("#toast.on:has-text('boom')", state="attached")
+    assert "boom" in page.get_by_role("status").first.text_content()
+    assert page.errors == []
+
+
+def test_search_waits_for_a_pause_in_the_typing(page):
+    """One request once the typing pauses, not one per letter; a field with a name; and no list opening again after Enter."""
+    asked = []
+    page.on("request", lambda r: asked.append(r.url) if "/api/search" in r.url else None)
+    page.get_by_role("textbox", name=page.evaluate("t('top.search')")).click()
+    page.keyboard.type("renard", delay=40)
+    page.wait_for_selector("#sugbox:not([hidden])")
+    assert len(asked) == 1 and "renard" in asked[0]
+    page.keyboard.type("s", delay=0)
+    page.keyboard.press("Enter")
+    page.wait_for_timeout(500)
+    assert page.is_hidden("#sugbox") and len(asked) == 1

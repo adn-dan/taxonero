@@ -57,7 +57,7 @@ function seasonSVG(obs, taxa, W = 540) {
       const yy = base - hh + (j ? 0 : 0);
       h += top ? `<path d="M${cx},${base}V${yy + 4}Q${cx},${yy} ${cx + 4},${yy}H${cx + bw - 4}Q${cx + bw},${yy} ${cx + bw},${yy + 4}V${base}Z"`
                : `<rect x="${cx}" y="${yy}" width="${bw}" height="${Math.max(0, hh - 2)}"`;
-      h += ` fill="${g.c}" data-href="species?group=${g.id}&month=${i + 1}" data-tip="${esc(`<b>${names[i]}</b> · ${g.icon} ${esc(g.name)} : ${t('count.observations', { n: m[g.id] })}`)}"/>`;
+      h += ` fill="${g.c}" data-href="species?group=${g.id}&month=${i + 1}" data-tip="${esc(`<b>${names[i]}</b> · ${g.icon} ${esc(g.name)} · ${t('count.observations', { n: m[g.id] })}`)}"/>`;
       base -= hh;
     });
     h += `<text x="${cx + bw / 2}" y="${H - 8}" class="ax" text-anchor="middle"${tot[i] ? ` data-href="species?month=${i + 1}"` : ''}>${names[i]}</text>`;
@@ -110,13 +110,13 @@ function renderStats() {
   const byGroup = groupsFor([...species].map(k => taxa[k])).map(g => ({ g, k: `${g.icon} ${esc(g.name)}`, v: [...species].filter(k => groupOf(taxa[k]) === g).length, c: g.c, href: `species?group=${g.id}` })).filter(r => r.v);
   const iucnRows = IUCN_CATS.map(k => ({ k: esc(iucnName(k)), v: [...species].filter(x => (taxa[x]?.iucn || 'NOT_EVALUATED') === k).length, c: IUCN_COLOR[k], href: `species?iucn=${k}` })).filter(r => r.v);
   const ctry = [...countries.entries()].sort((a, b) => b[1].p.size - a[1].p.size).slice(0, 8)
-    .map(([c, v]) => ({ k: esc(c), v: v.p.size, tip: `${esc(c)} : ${t('count.photos', { n: v.p.size })}, ${t('count.species', { n: v.s.size })}`, href: `species?country=${encodeURIComponent(c)}` }));
+    .map(([c, v]) => ({ k: esc(c), v: v.p.size, tip: `${esc(c)} · ${t('count.photos', { n: v.p.size })}, ${t('count.species', { n: v.s.size })}`, href: `species?country=${encodeURIComponent(c)}` }));
   const gear = new Map(); obs.forEach(o => { const k = [o.make, o.model].filter(Boolean).join(' '); const g = gear.get(k) || { p: new Set(), s: new Set(), lens: new Set() };
     g.p.add(o.asset_id); g.s.add(o.taxon_key); if (o.lens) g.lens.add(o.lens); gear.set(k, g); });
   const reviewed = rv.kept + rv.corrected;
   const agree = reviewed ? Math.round(rv.kept / reviewed * 100) : null;
   const totalDet = rv.auto + rv.user + rv.pending + rv.rejected;
-  const seg = (v, c, name, filter) => v ? `<span style="flex:${v};background:${c}" data-tip="${esc(`${name} : ${v}`)}" data-href="photos?filter=${filter}"></span>` : '';
+  const seg = (v, c, name, filter) => v ? `<span style="flex:${v};background:${c}" data-tip="${esc(`${name} · ${v}`)}" data-href="photos?filter=${filter}"></span>` : '';
   root.innerHTML = `${menu ? `<div class="frow gtools statsf">${menu}</div>` : ''}
     <div class="kpis wide">
       <div class="card kpi hero" data-href="species" role="link" tabindex="0"><b>${fmtN(species.size)}</b><span>${t('stats.kpi_species', { n: species.size })}</span></div>

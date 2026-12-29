@@ -157,7 +157,7 @@ async function saveNames(values) {
 let syncPoll = null;
 function toast(msg) {
   let t = $('#toast'); if (!t) { t = document.createElement('div'); t.id = 'toast'; document.body.appendChild(t); }
-  t.innerHTML = msg; t.classList.add('on'); clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove('on'), 6000);
+  t.innerHTML = msg; $('#live').textContent = t.textContent; t.classList.add('on'); clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove('on'), 6000);
 }
 /* Duration in minutes, as "N min" or "N h N min". */
 function fmtMinutes(min) {
@@ -248,8 +248,8 @@ $('#b-pause').onclick = async () => {
   setTimeout(() => pollSync(true), 500);
 };
 $('#b-sync').onclick = async () => {
-  const r = await api('/api/sync', { method: 'POST' });
-  if (!r.started) toast(t('sync.already'));
+  try { const r = await api('/api/sync', { method: 'POST' }); if (!r.started) toast(t('sync.already')); }
+  catch (e) { fail(e); }
   pollSync(true);
 };
 /* Clickable tiles (photos, species): reached with Tab, opened with Enter or Space. In the capture phase and

@@ -65,12 +65,13 @@ function sugMove(d) {
   $$('#sugbox .sug').forEach(a => a.classList.toggle('sel', +a.dataset.i === SUG.sel));
   $('#sugbox .sug.sel')?.scrollIntoView({ block: 'nearest' });
 }
-function sugClose() { $('#sugbox').hidden = true; SUG.sel = -1; }
+// Closed for good: neither a request already sent nor the one about to leave opens it again.
+function sugClose() { clearTimeout(SUG.wait); SUG.req++; $('#sugbox').hidden = true; SUG.sel = -1; }
 (() => {
   const input = $('#gsearch');
   input.insertAdjacentHTML('afterend', '<div id="sugbox" class="sugbox" hidden></div>');
   input.setAttribute('autocomplete', 'off');
-  input.addEventListener('input', showSuggestions);
+  input.addEventListener('input', () => { clearTimeout(SUG.wait); SUG.wait = setTimeout(showSuggestions, 200); });   // once the typing pauses
   input.addEventListener('focus', showSuggestions);
   input.addEventListener('blur', () => setTimeout(sugClose, 150));
   input.addEventListener('keydown', e => {

@@ -477,7 +477,7 @@ function modelsCard(m) {
   if (!m) return '';
   const hw = m.hardware, gpu = hw.device !== 'cpu';
   const vendor = { nvidia: 'NVIDIA', amd: 'AMD', intel: 'Intel', apple: 'Apple' }[hw.vendor] || '', used = m.classifiers.find(c => c.active);
-  const calc = gpu ? `GPU ${vendor} : ${esc(hw.gpu || hw.device)}${hw.memory_gb ? `, ${t('models.memory', { gb: hw.memory_gb })}` : ''}${hw.runtime ? ` · ${esc(hw.runtime)}` : ''}${m.batch ? ` · ${t('models.batch', { n: m.batch })}` : ''}` : t('models.cpu');
+  const calc = gpu ? `GPU ${vendor} · ${esc(hw.gpu || hw.device)}${hw.memory_gb ? `, ${t('models.memory', { gb: hw.memory_gb })}` : ''}${hw.runtime ? ` · ${esc(hw.runtime)}` : ''}${m.batch ? ` · ${t('models.batch', { n: m.batch })}` : ''}` : t('models.cpu');
   const torchOn = gpu ? `GPU ${vendor}` : t('models.cpu');
   // MegaDetector runs under ONNX Runtime: its hardware may differ from PyTorch's.
   // MegaDetector: in PyTorch (same hardware as the other models), or in ONNX if a file is provided.
@@ -492,7 +492,7 @@ function modelsCard(m) {
       ${mdWarn ? `<div class="warnline">⚠️ ${t('models.md_cpu_warning')}</div>` : ''}</dd>
     <dt>${t('models.flora')}</dt><dd>${m.open_detector ? `<b>OWLv2</b> (Google, Apache 2.0), ${t('models.open_vocab')}
       <div class="sub"><code>${esc(m.open_detector_model)}</code> · ${t('models.runs_on', { what: torchOn })}</div>` : `${t('models.disabled')} (<code>OPEN_DETECTOR=false</code>)`}</dd>
-    <dt>${t('models.identification')}</dt><dd><b>${esc(used.name)}</b> (Imageomics, MIT) : ${t('models.bioclip', { arch: esc(used.architecture), n: fmtN(Math.round(used.species / 1000) * 1000) })}
+    <dt>${t('models.identification')}</dt><dd><b>${esc(used.name)}</b> (Imageomics, MIT), ${t('models.bioclip', { arch: esc(used.architecture), n: fmtN(Math.round(used.species / 1000) * 1000) })}
       <div class="sub"><code>${esc(used.repo)}</code> · ${t('models.runs_on', { what: torchOn })} · ${t('models.then_geo')}</div></dd>
     <dt>${t('models.taxonomy')}</dt><dd>${taxonomyText(m.taxonomy)}</dd>
     <dt>${t('models.small')}</dt><dd>${m.original === true ? t('models.small_on')
