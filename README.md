@@ -621,8 +621,9 @@ taxonero analyze [--limit N]   detection + identification
 taxonero sync [--apply]        write to Immich (dry run without --apply)
 taxonero uninstall [--apply]   remove from Immich everything the tool wrote
 taxonero calibrate             automatic confirmation threshold measured on your reviews
-taxonero reanalyze SCOPE       queue again: failed, outdated (other model version), all
-                                    (reviewed detections are kept)
+taxonero reanalyze SCOPE       queue again: failed, outdated (other model version), all, or located
+                                    (with a location, automatic confirmations taken back too);
+                                    what you reviewed is always kept
 taxonero serve                 dashboard + automatic loop (container default command)
 ```
 

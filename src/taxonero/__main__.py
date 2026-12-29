@@ -6,7 +6,8 @@
     taxonero sync [--apply]        writes tags and descriptions to Immich (dry-run without --apply)
     taxonero uninstall [--apply]   removes from Immich everything the tool set there
     taxonero calibrate             auto-confirmation threshold measured on your reviews
-    taxonero reanalyze SCOPE       puts back in the queue: failed (given up), outdated (other model version), all
+    taxonero reanalyze SCOPE       puts back in the queue: failed (given up), outdated (other model version), all,
+                                   located (with a location, automatic confirmations included)
     taxonero serve                 dashboard + automatic loop (server edition, password)
     taxonero desktop               desktop edition: local window, no account (see desktop.py)
     taxonero desktop --fetch-models  only downloads the models (desktop installation)
@@ -32,7 +33,7 @@ def main() -> None:
     p = sub.add_parser("analyze")
     p.add_argument("--limit", type=int)
     p = sub.add_parser("reanalyze", help="put photos back in the analysis queue (reviewed detections kept)")
-    p.add_argument("scope", choices=("failed", "outdated", "all"))
+    p.add_argument("scope", choices=("failed", "outdated", "located", "all"))
     for name in ("sync", "uninstall"):
         p = sub.add_parser(name)
         p.add_argument("--apply", action="store_true", help="really write (otherwise dry-run)")

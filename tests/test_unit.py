@@ -5947,3 +5947,21 @@ def test_outdated_network_answers_are_deleted_once_a_day(tmp_path):
     assert w.clean_cache() == 4 and w.clean_cache() is None
     assert {r[0] for r in w.db.execute("SELECT url FROM http_cache")} == {"https://api.gbif.org/v1/species/2", "https://api.gbif.org/v1/occurrence/search?a", "facts:place:1,2"}
     assert [r[0] for r in w.db.execute("SELECT gbif_key FROM taxon_range")] == [2]
+
+
+def test_located_requeue_takes_back_automatic_confirmations_only(tmp_path):
+    """Location check to do again: what was confirmed by itself is decided again, never what was reviewed by hand."""
+    from taxonero.work.analysis import requeue
+    s, w, _ = _photo_app(tmp_path)
+    here, nowhere = [r[0] for r in w.db.execute("SELECT asset_id FROM asset ORDER BY asset_id")]
+    w.db.execute("UPDATE asset SET analyzed_at = 1, lat = CASE asset_id WHEN ? THEN 46 END, lon = CASE asset_id WHEN ? THEN 11 END", (here, here))
+    w.db.execute("DELETE FROM detection")
+    rows = [(1, here, "auto", "confirmed", "auto"), (2, here, "auto", "confirmed", "user"), (3, here, "manual", "confirmed", "user"),
+            (4, here, "auto", "rejected", "user"), (5, nowhere, "auto", "confirmed", "auto")]
+    w.db.executemany("INSERT INTO detection (id, asset_id, source, status, confirmed_by, x, y, w, h, det_score, detector, created_at) "
+                     "VALUES (?, ?, ?, ?, ?, 0, 0, 1, 1, 1, 'md', 1)", rows)
+    w.db.commit()
+    assert requeue(w.db, "located") == 1
+    assert [tuple(r) for r in w.db.execute("SELECT id, status, confirmed_by FROM detection ORDER BY id")] == [
+        (1, "pending", None), *((i, st, by) for i, _, _, st, by in rows[1:])]
+    assert [r[0] for r in w.db.execute("SELECT asset_id FROM asset WHERE analyzed_at IS NULL")] == [here]

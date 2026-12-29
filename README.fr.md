@@ -637,8 +637,9 @@ taxonero analyze [--limit N]   détection + identification
 taxonero sync [--apply]        écriture dans Immich (simulation sans --apply)
 taxonero uninstall [--apply]   retire d'Immich tout ce que l'outil y a posé
 taxonero calibrate             seuil d'auto-validation mesuré sur tes relectures
-taxonero reanalyze SCOPE       remet en file : failed (en échec), outdated (autre version des modèles), all
-                                    (les détections relues sont conservées)
+taxonero reanalyze SCOPE       remet en file : failed (en échec), outdated (autre version des modèles), all, ou located
+                                    (avec un lieu, validations automatiques reprises aussi) ;
+                                    ce que tu as relu est toujours conservé
 taxonero serve                 dashboard + boucle automatique (commande par défaut du conteneur)
 ```
 

@@ -35,10 +35,15 @@ NOT_READY_PHOTOS = 20
 
 def requeue(db: sqlite3.Connection, scope: str, classifier: str = classifiers.DEFAULT) -> int:
     """Put photos back in the analysis queue. failed: given up after failures; outdated: analysed
-    by another model or version than the one in use (classifier); all: all of them. Reviewed detections are kept."""
+    by another model or version than the one in use (classifier); located: with a location, automatic confirmations taken back
+    too; all: all of them. Reviewed detections are kept."""
     where, args = {"failed": ("fail_count >= ?", (MAX_FAILURES,)),
                    "outdated": ("analyzed_at IS NOT NULL AND analyzer IS NOT ?", (classifiers.get(classifier).analyzer_id,)),
+                   "located": ("lat IS NOT NULL AND analyzed_at IS NOT NULL", ()),
                    "all": ("1", ())}[scope]
+    if scope == "located":   # pending again: replaced by the new analysis, which leaves the confirmed ones as they are
+        db.execute("UPDATE detection SET status = 'pending', confirmed_by = NULL WHERE source = 'auto' AND status = 'confirmed' "
+                   f"AND confirmed_by = 'auto' AND asset_id IN (SELECT asset_id FROM asset WHERE {where})", args)
     # AI results of these photos still waiting for the geographic check: made again too. Those of the other photos stay (made
     # by another model, decide() leaves them out). Before the update, which resets fail_count.
     db.execute(f"DELETE FROM inferred WHERE asset_id IN (SELECT asset_id FROM asset WHERE {where})", args)
