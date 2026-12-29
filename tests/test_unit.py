@@ -5760,3 +5760,48 @@ def test_saving_settings_never_commits_the_running_cycle(tmp_path):
     put.join()
     assert codes == [200] and failures() == 0
     assert json.loads(sqlite3.connect(s.db_path).execute("SELECT value FROM state WHERE key = 'settings'").fetchone()[0])["interval_minutes"] == 7
+
+
+def _slow_models(w, monkeypatch):
+    """Models whose loading lasts until go is set. Returns (started, go, loaded)."""
+    import threading
+    from types import SimpleNamespace
+    started, go, loaded = threading.Event(), threading.Event(), []
+
+    def load(device):
+        started.set()
+        assert go.wait(10)
+        loaded.append(SimpleNamespace(classifier=SimpleNamespace(id=w.s.classifier_model), timings={}))
+        return loaded[-1]
+    w._analyzer = None
+    monkeypatch.setattr(w, "_load_models", load)
+    return started, go, loaded
+
+
+def test_pause_does_not_wait_for_the_models_being_loaded(tmp_path, monkeypatch):
+    import threading
+    s, w, web = _photo_app(tmp_path, device="cpu")
+    started, go, loaded = _slow_models(w, monkeypatch)
+    got = []
+    ask = threading.Thread(target=lambda: got.append(w.analyzer))
+    ask.start()
+    assert started.wait(5)
+    t0 = time.monotonic()
+    assert web.post("/api/analysis/pause", json={"paused": True}).json() == {"paused": True}
+    assert time.monotonic() - t0 < 2 and not loaded
+    go.set()
+    ask.join()
+    assert got == loaded and not w.models_loaded          # whoever asked for them has them, nothing keeps them after
+    assert w.analyzer is loaded[1] and w.models_loaded    # asked for again: loaded, and kept
+    w.unload_models()
+    assert not w.models_loaded
+
+
+def test_failed_loading_leaves_nothing_behind(tmp_path, monkeypatch):
+    s, w, _ = _photo_app(tmp_path, device="cpu")
+    w._analyzer = None
+    monkeypatch.setattr(w, "_load_models", lambda device: (_ for _ in ()).throw(RuntimeError("damaged")))
+    with pytest.raises(RuntimeError):
+        w.analyzer
+    w.unload_models()
+    assert not w._models_loading and not w._analyzer_lock.locked()

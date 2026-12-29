@@ -250,6 +250,9 @@ class Worker(BackupPart, SourcesPart, ScanPart, AnalysisPart, UprightPart):
         self.loop_started, self.last_activity = False, time.time()
         # Model loading (several GB): only once, even if the dashboard and the cycle ask for it together.
         self._analyzer_lock = threading.Lock()
+        # Loading in progress (it holds the lock above, for minutes when it downloads), and models to drop once loaded:
+        # unload_models does not wait for it.
+        self._load_state, self._models_loading, self._unload_after = threading.Lock(), False, False
         self._models_used = 0.0   # last request for the models (time.monotonic), to unload them when idle
         self._stages_kept: dict[str, list] = {}   # time per stage of unloaded models (Settings page)
         # Original for small subjects: None until tried, True if obtained, False without the asset.download permission.
@@ -323,7 +326,7 @@ class Worker(BackupPart, SourcesPart, ScanPart, AnalysisPart, UprightPart):
     def analyzer(self) -> Analyzer:
         with self._analyzer_lock:
             device, why = hardware.resolve(self.s.device)
-            ov_mode = hardware.open_mode(self.s.open_detector_mode, device)
+            ov_mode, drop = hardware.open_mode(self.s.open_detector_mode, device), False
             if self._analyzer is not None and self._device not in (None, device):
                 # GPU / CPU choice changed in Settings: models reloaded on the new device
                 # (the running analysis, if any, finishes on the old one).
@@ -337,28 +340,42 @@ class Worker(BackupPart, SourcesPart, ScanPart, AnalysisPart, UprightPart):
                 log.info("compute: %s (%s), OWLv2 %s", hardware.WHY[why], device, ov_mode)
                 hardware.full_precision()
                 self._device = device
-                full = False
+                with self._load_state:
+                    self._models_loading, self._unload_after = True, False
                 try:
-                    self._analyzer = self._load_marked(device)
-                except classifiers.ModelFiles as e:
-                    if self.s.classifier_model == classifiers.DEFAULT or self.switch["state"] == "loading":   # change_classifier goes back itself
-                        raise
-                    # Files gone or damaged since: the analysis goes on with BioCLIP 2, said in Settings. The choice stays
-                    # saved, tried again at the next start.
-                    log.error("%s unusable, BioCLIP 2 used instead: %s", classifiers.get(self.s.classifier_model).name, e)
-                    self.switch = {"state": "error", "model": self.s.classifier_model, "code": e.code, "error": str(e)}
-                    self._use_classifier(classifiers.DEFAULT)
-                    self._analyzer = self._load_models(device)
-                except Exception as e:
-                    if not hardware.out_of_memory(e):
-                        raise
-                    full = True
-                if full:   # out of the except block: the half-loaded models are no longer referenced, their memory is freed
-                    hardware.release(device)
-                    raise hardware.gpu_full(device)
-            self._analyzer.open_mode = ov_mode   # no reload
+                    self._load_or_default(device)
+                finally:
+                    with self._load_state:
+                        self._models_loading, drop = False, self._unload_after
+            analyzer = self._analyzer
+            analyzer.open_mode = ov_mode   # no reload
             self._models_used = time.monotonic()
-            return self._analyzer
+            if drop:   # unload_models called meanwhile: whoever asked for them finishes with them, nothing keeps them after
+                self._analyzer = None
+                log.info("models loaded, not kept in memory")
+            return analyzer
+
+    def _load_or_default(self, device: str) -> None:
+        """The models chosen; BioCLIP 2 if the files of the other identification model are unusable."""
+        full = False
+        try:
+            self._analyzer = self._load_marked(device)
+        except classifiers.ModelFiles as e:
+            if self.s.classifier_model == classifiers.DEFAULT or self.switch["state"] == "loading":   # change_classifier goes back itself
+                raise
+            # Files gone or damaged since: the analysis goes on with BioCLIP 2, said in Settings. The choice stays
+            # saved, tried again at the next start.
+            log.error("%s unusable, BioCLIP 2 used instead: %s", classifiers.get(self.s.classifier_model).name, e)
+            self.switch = {"state": "error", "model": self.s.classifier_model, "code": e.code, "error": str(e)}
+            self._use_classifier(classifiers.DEFAULT)
+            self._analyzer = self._load_models(device)
+        except Exception as e:
+            if not hardware.out_of_memory(e):
+                raise
+            full = True
+        if full:   # out of the except block: the half-loaded models are no longer referenced, their memory is freed
+            hardware.release(device)
+            raise hardware.gpu_full(device)
 
     def _load_models(self, device: str) -> Analyzer:
         """MegaDetector, OWLv2 and BioCLIP on device."""
@@ -483,7 +500,7 @@ class Worker(BackupPart, SourcesPart, ScanPart, AnalysisPart, UprightPart):
             with self._idle():
                 self.switch = {"state": "loading", "model": model_id}
                 outside = self._analyzer is not None and self._device is None   # analyser provided (tests): nothing to load
-                self.unload_models()
+                self.unload_models(wait=True)   # a loading in progress reads the model chosen: not changed under it
                 self._use_classifier(model_id)
                 try:
                     if not outside:
@@ -495,7 +512,7 @@ class Worker(BackupPart, SourcesPart, ScanPart, AnalysisPart, UprightPart):
                     store.set_state(self.db, "classifier_killed", "{}")   # chosen again, and it loads
                 except BaseException:
                     self.db.rollback()
-                    self.unload_models()
+                    self.unload_models(wait=True)
                     self._use_classifier(before)
                     raise
             self._end_of_queue()
@@ -1172,12 +1189,31 @@ class Worker(BackupPart, SourcesPart, ScanPart, AnalysisPart, UprightPart):
         if self.analysis_paused or (idle and not self.pending_ai()):
             self.unload_models()
 
-    def unload_models(self) -> None:
-        with self._analyzer_lock:
+    def clean_cache(self) -> int | None:
+        """Once a day, answers of the network services too old to be read again: without this they stayed for good."""
+        if time.time() - float(store.get_state(self.db, "cache_cleaned") or 0) < DAILY:
+            return None
+        n = self.tx.forget_old() + ranges.forget_old(self.db)
+        store.set_state(self.db, "cache_cleaned", str(time.time()))
+        if n:
+            log.info("%d outdated network answer(s) deleted", n)
+        return n
+
+    def unload_models(self, wait: bool = False) -> None:
+        """Models removed from memory. While they are being loaded (minutes, when they are downloaded): dropped as soon as
+        they are ready, without waiting for them here unless wait (Pause button: its request would hang)."""
+        while not self._analyzer_lock.acquire(timeout=-1 if wait else .05):
+            with self._load_state:
+                if self._models_loading:
+                    self._unload_after = True
+                    return
+        try:
             if self._analyzer is None or self._device is None:   # analyser provided from outside (tests)
                 return
             device, self._stages_kept = self._device, {**self._stages_kept, **getattr(self._analyzer, "timings", {})}
             self._analyzer = None
+        finally:
+            self._analyzer_lock.release()
         hardware.release(device)
         log.info("models removed from memory")
 
