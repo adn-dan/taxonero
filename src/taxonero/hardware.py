@@ -168,7 +168,7 @@ def gpu_full(device: str) -> GpuFull:
 
 
 # OWLv2 in auto mode: on every photo with a GPU; on the CPU, only when MegaDetector finds
-# no animal (3 times faster for 1 photo fewer out of 73 in the benchmark: README, Compute hardware).
+# no animal (3 times faster for 1 photo fewer out of 73 in the benchmark: docs/en/installation.md, Graphics cards).
 AUTO_OPEN_MODE = {"gpu": "always", "cpu": "fallback"}
 
 

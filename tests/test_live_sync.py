@@ -4,7 +4,7 @@
 Checks that sync is idempotent and that uninstall restores exactly the user state.
 
 Immich 3.3.5 can lose a write if the next one arrives during the XMP sidecar write job of the
-previous one (see README, "Known limitations"). The fixed WRITE_GAP is usually enough, not on a loaded
+previous one (see docs/en/limitations.md). The fixed WRITE_GAP is usually enough, not on a loaded
 machine: the test therefore also waits for Immich's job queues to be empty before each write and
 each check (/queues endpoint, admin only and still "Alpha": used here only).
 """
