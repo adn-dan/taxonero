@@ -34,8 +34,9 @@ RUN case "$GPU" in \
     && pip install --no-cache-dir onnxruntime==1.31.0
 
 # Time zones: TZ (e.g. Europe/Paris) sets the server time, that of the analysis range.
-# tzdata: TZ time zone; exiftool: metadata and XMP files of the "local folder" source.
-RUN apt-get update && apt-get install -y --no-install-recommends tzdata libimage-exiftool-perl && rm -rf /var/lib/apt/lists/*
+# tzdata: TZ time zone; exiftool: metadata and XMP files of the "local folder" source; libatomic1: needed by PyTorch for
+# AMD (librocprofiler-sdk.so), which does not bring it.
+RUN apt-get update && apt-get install -y --no-install-recommends tzdata libimage-exiftool-perl libatomic1 && rm -rf /var/lib/apt/lists/*
 
 # Intel (xpu): PyTorch XPU needs the user-space GPU driver (Intel Level Zero and OpenCL), which Debian
 # does not provide; without it, no GPU is seen. Official Intel packages (compute-runtime and its IGC compiler),
@@ -64,6 +65,8 @@ COPY pyproject.toml README.md constraints.txt ./
 COPY src ./src
 # constraints.txt: tested versions of the Python libraries (reproducible build).
 RUN pip install --no-cache-dir -c constraints.txt .
+# An image whose PyTorch does not load is not published (no graphics card needed). Not on ARM, emulated on GitHub.
+RUN [ "$(uname -m)" != x86_64 ] || python -c "import torch, torchvision, taxonero.pipeline; print('PyTorch', torch.__version__)"
 
 # Default user 1000; another uid (TrueNAS: apps as 568) is set with `user:` in the compose file.
 # /data is then the mounted volume, which must belong to this uid. HOME points to it for the caches.
