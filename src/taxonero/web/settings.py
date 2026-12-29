@@ -266,11 +266,11 @@ def register(app, c) -> None:
         reset = [k for k in reset if k != "classifier_model"]
         if chosen:
             try:
-                w.change_classifier(chosen)
+                w.change_classifier(chosen, db)
             except Busy as e:
                 fail(409, "model_change_running", str(e))
         before = (s.exclude_extinct, s.hide_absent)
-        w.save_settings(changes, reset)
+        w.save_settings(changes, reset, db)
         changes |= {k: w.env_defaults[k] for k in reset}
         for k, v in changes.items():
             setattr(s, k, v)

@@ -5,6 +5,7 @@ import time
 from datetime import datetime
 from pathlib import Path
 
+import httpx
 import pytest
 
 from taxonero import store
@@ -5730,3 +5731,32 @@ def test_settings_saved_at_the_same_moment_are_all_kept(tmp_path, monkeypatch):
     w.save_settings({"classifier_model": "bioclip-2.5-huge"})
     a.join()
     assert json.loads(real(w.db, "settings")) == {"hide_absent": True, "classifier_model": "bioclip-2.5-huge"}
+
+
+def _photo_app(tmp_path, **kw):
+    """Worker on two photos already listed, and its dashboard."""
+    from fastapi.testclient import TestClient
+    from taxonero.web import create_app
+    s, w = _local_worker(tmp_path, **kw)
+    w.check()
+    w.scan()
+    return s, w, TestClient(create_app(s, w))
+
+
+def test_saving_settings_never_commits_the_running_cycle(tmp_path):
+    """The dashboard saves with its own connection: what the cycle has half written is neither committed nor lost."""
+    import sqlite3
+    import threading
+    s, w, web = _photo_app(tmp_path)
+    failures = lambda: sqlite3.connect(s.db_path).execute("SELECT sum(fail_count) FROM asset").fetchone()[0]
+    assert failures() == 0
+    w.db.execute("UPDATE asset SET fail_count = 7")   # a cycle in the middle of a write
+    codes = []
+    put = threading.Thread(target=lambda: codes.append(web.put("/api/settings", json={"interval_minutes": 7}).status_code))
+    put.start()
+    time.sleep(.3)
+    assert failures() == 0
+    w.db.rollback()
+    put.join()
+    assert codes == [200] and failures() == 0
+    assert json.loads(sqlite3.connect(s.db_path).execute("SELECT value FROM state WHERE key = 'settings'").fetchone()[0])["interval_minutes"] == 7

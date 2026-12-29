@@ -6,6 +6,7 @@ import hashlib
 import io
 import json
 import queue
+import sqlite3
 import threading
 import time
 from contextlib import contextmanager
@@ -444,27 +445,30 @@ class Worker(BackupPart, SourcesPart, ScanPart, AnalysisPart, UprightPart):
             if k not in saved:
                 setattr(self.s, k, self.env_defaults[k])
 
-    def save_settings(self, changes: dict, reset: list[str] = ()) -> None:
+    def save_settings(self, changes: dict, reset: list[str] = (), db: sqlite3.Connection | None = None) -> None:
         """Settings kept in the database, read and written in one go: the page and the change of model (its own thread)
-        can save at the same moment, neither loses what the other wrote."""
+        can save at the same moment, neither loses what the other wrote. db: connection of the calling thread. The one of
+        the worker (default) only with the cycle stopped (_idle): saving commits, also what a cycle has half written."""
+        db = db or self.db
         with self._settings_lock:
-            saved = json.loads(store.get_state(self.db, "settings") or "{}") | changes
-            store.set_state(self.db, "settings", json.dumps({k: v for k, v in saved.items() if k not in reset}))
+            saved = json.loads(store.get_state(db, "settings") or "{}") | changes
+            store.set_state(db, "settings", json.dumps({k: v for k, v in saved.items() if k not in reset}))
 
     def _use_classifier(self, model_id: str) -> None:
         self.s.classifier_model = model_id
         self._model_defaults()
         self._speed, self._last_done, self._blocked_at = [], 0.0, -1e9   # speed and reliability of the other model
 
-    def change_classifier(self, model_id: str) -> None:
+    def change_classifier(self, model_id: str, db: sqlite3.Connection | None = None) -> None:
         """Change of identification model, in the background. The model in use goes on working during the download, and
-        stays if anything fails: files, disk, memory. The photos already analysed do not move (see requeue)."""
+        stays if anything fails: files, disk, memory. The photos already analysed do not move (see requeue). db: connection
+        of the calling thread (save_settings)."""
         if model_id not in classifiers.SPECS:
             raise ValueError(f"classifier_model: {' | '.join(classifiers.SPECS)}")
         if self.switch["state"] in ("downloading", "loading"):
             raise Busy("a change of model is already running")
         if model_id == self.s.classifier_model:
-            self.save_settings({"classifier_model": model_id})   # already in use after a fallback: now a choice
+            self.save_settings({"classifier_model": model_id}, db=db)   # already in use after a fallback: now a choice
             self.switch = {"state": "idle"}
             return
         self.switch = {"state": "downloading", "model": model_id, "done": 0, "total": 0}
@@ -486,6 +490,7 @@ class Worker(BackupPart, SourcesPart, ScanPart, AnalysisPart, UprightPart):
                         self.analyzer   # loaded now: a model that does not fit in memory is refused here, not in the middle of a cycle
                     # AI results of the other model still waiting for the geographic check: made again.
                     self.db.execute("DELETE FROM inferred")
+                    self.db.commit()   # before the lock of save_settings: a page saving meanwhile would wait for this write
                     self.save_settings({"classifier_model": model_id})
                     store.set_state(self.db, "classifier_killed", "{}")   # chosen again, and it loads
                 except BaseException:
