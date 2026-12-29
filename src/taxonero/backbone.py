@@ -8,10 +8,11 @@ name for half of the taxa of the dev set) and the IUCN category (the API follows
 List). The local common names are used by the viewer search.
 
 The archive (~0.9 GB, https://hosted-datasets.gbif.org/datasets/backbone/current/) is downloaded once,
-converted to an SQLite database (data/gbif-backbone.sqlite), then deleted. As long as the database does not exist, or if
-the API moves to another version of the taxonomy, Taxonomy queries the API as before.
+converted to an SQLite database (data/gbif-backbone.sqlite), then deleted. As long as the database does not exist, Taxonomy
+queries the API. When the API moves to another version, the database stays in use until the new one is built.
 """
 
+import errno
 import io
 import logging
 import re
@@ -19,6 +20,7 @@ import sqlite3
 import threading
 import time
 import zipfile
+from contextlib import closing
 from pathlib import Path
 
 import httpx
@@ -28,6 +30,8 @@ log = logging.getLogger(__name__)
 CJK = re.compile("[\u3040-\u30ff\u3400-\u9fff]")   # Chinese and Japanese characters
 URL = "https://hosted-datasets.gbif.org/datasets/backbone/current/backbone.zip"
 DATASET = "https://api.gbif.org/v1/dataset/d7dddbf4-2cf0-4f39-9b2a-bb099caae36c"
+NEW = "gbif-backbone.new.sqlite"   # complete, waiting to take the place of the current one (use_new)
+RETRY_S = 5.0
 SCHEMA = """
 CREATE TABLE taxon (
     key        INTEGER PRIMARY KEY,
@@ -64,7 +68,18 @@ def build(archive: Path, out: Path, version: str = "") -> Path:
     database is never used)."""
     tmp = out.with_suffix(".building")
     tmp.unlink(missing_ok=True)
-    db = sqlite3.connect(tmp)
+    try:
+        with closing(sqlite3.connect(tmp)) as db:
+            _fill(db, archive, version)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
+    tmp.replace(out)
+    log.info("local GBIF taxonomy ready: %s (%.0f MB)", out, out.stat().st_size / 2 ** 20)
+    return out
+
+
+def _fill(db: sqlite3.Connection, archive: Path, version: str) -> None:
     db.executescript("PRAGMA journal_mode = OFF; PRAGMA synchronous = OFF;" + SCHEMA)
     t0 = time.monotonic()
     with zipfile.ZipFile(archive) as z:
@@ -88,10 +103,6 @@ def build(archive: Path, out: Path, version: str = "") -> Path:
     db.execute("INSERT INTO meta VALUES ('built', ?)", (str(time.time()),))
     db.commit()
     db.execute("VACUUM")
-    db.close()
-    tmp.replace(out)
-    log.info("local GBIF taxonomy ready: %s (%.0f MB, %.0f s)", out, out.stat().st_size / 2 ** 20, time.monotonic() - t0)
-    return out
 
 
 def api_version(http: httpx.Client) -> str:
@@ -99,37 +110,99 @@ def api_version(http: httpx.Client) -> str:
     return (http.get(DATASET, timeout=30).raise_for_status().json().get("pubDate") or "")[:10]
 
 
+def _archive(data_dir: Path, version: str) -> Path:
+    return data_dir / f"gbif-backbone-{version}.zip.part"
+
+
+def _download(http: httpx.Client, part: Path) -> None:
+    """The archive into part, going on from what is already there, also after a restart. Given up after three attempts in a
+    row that bring nothing: the next start goes on."""
+    failed = 0
+    while True:
+        start = have = part.stat().st_size if part.exists() else 0
+        try:
+            with http.stream("GET", URL, timeout=httpx.Timeout(60, read=300),
+                             headers={"Range": f"bytes={have}-"} if have else {}) as r:
+                size = r.headers.get("content-range", "").rpartition("/")[2]
+                if r.status_code == 416 and size == str(have):   # nothing after what is there: complete
+                    return
+                if r.status_code == 416:   # not the same file any more
+                    part.unlink()
+                r.raise_for_status()
+                if r.status_code != 206:   # server that does not resume: from the start
+                    have, size = 0, r.headers.get("content-length", "")
+                with open(part, "ab" if have else "wb") as f:
+                    for chunk in r.iter_bytes():   # as received: a fixed size would lose the last ones at a cut
+                        f.write(chunk)
+                        have += len(chunk)
+            if not size.isdigit() or have >= int(size):
+                return
+            error: Exception = httpx.ReadError(f"{have} bytes received out of {size}")
+        except (httpx.HTTPError, httpx.StreamError) as e:
+            error = e
+        except OSError as e:
+            if e.errno == errno.ENOSPC:
+                part.unlink(missing_ok=True)   # do not leave the disk full
+            raise
+        failed = 0 if part.exists() and part.stat().st_size > start else failed + 1
+        if failed == 3:
+            raise error
+        time.sleep(RETRY_S)
+
+
+def use_new(data_dir: Path) -> bool:
+    """Database just built put in the place of the current one. Windows refuses while the current one is open: it then waits
+    for the next start (Worker), before anything opens it."""
+    new, out = data_dir / NEW, data_dir / "gbif-backbone.sqlite"
+    if not new.exists():
+        return False
+    try:
+        new.replace(out)
+    except PermissionError:
+        log.info("new GBIF taxonomy ready, used at the next start")
+        return False
+    return True
+
+
 def install(data_dir: Path, user_agent: str, progress=lambda state, version: None) -> Path:
     """Download and build the database if it is missing or no longer matches the API version. Long (download
     of ~0.9 GB then about ten minutes of conversion): to run in the background. progress(state, version):
-    downloading, building, ready."""
-    out = data_dir / "gbif-backbone.sqlite"
+    downloading, building, ready. The current database stays in use until the new one is complete, and whatever fails."""
+    out, new = data_dir / "gbif-backbone.sqlite", data_dir / NEW
+    have = local_version(out)
     with httpx.Client(headers={"User-Agent": user_agent}, follow_redirects=True) as http:
-        version = api_version(http)
-        if out.exists() and local_version(out) == version:
+        try:
+            version = api_version(http)
+        except httpx.HTTPError as e:
+            if have is None:
+                raise
+            log.warning("GBIF does not give the version of its taxonomy, local one kept (%s): %s", have, e)
+            version = have
+        archive = _archive(data_dir, version)
+        for old in {*data_dir.glob("gbif-backbone*.zip*")} - {archive}:   # other version, or left by 0.7.0 and earlier
+            old.unlink()
+        if have is not None and have == version:
+            archive.unlink(missing_ok=True)
             progress("ready", version)
             return out
-        # Version other than the API's: its keys would no longer match, it is no longer used.
-        out.unlink(missing_ok=True)
-        archive = data_dir / "gbif-backbone.zip"
-        progress("downloading", version)
-        log.info("downloading the GBIF taxonomy (version %s, ~0.9 GB)…", version)
-        with http.stream("GET", URL, timeout=httpx.Timeout(60, read=300)) as r, open(archive, "wb") as f:
-            r.raise_for_status()
-            for chunk in r.iter_bytes(2 ** 20):
-                f.write(chunk)
-    try:
-        progress("building", version)
-        build(archive, out, version)
-    finally:
-        archive.unlink(missing_ok=True)
-    progress("ready", version)
+        if local_version(new) != version:
+            progress("downloading", have or version)
+            log.info("downloading the GBIF taxonomy (version %s, ~0.9 GB)…", version)
+            _download(http, archive)
+            try:
+                progress("building", have or version)
+                build(archive, new, version)
+            finally:   # also when it is damaged: downloaded again from the start next time
+                archive.unlink(missing_ok=True)
+    progress("ready", version if use_new(data_dir) else have)
     return out
 
 
 def local_version(path: Path) -> str | None:
+    if not path.exists():
+        return None
     try:
-        with sqlite3.connect(f"file:{path}?mode=ro", uri=True) as db:
+        with closing(sqlite3.connect(f"file:{path}?mode=ro", uri=True)) as db:
             return db.execute("SELECT v FROM meta WHERE k = 'version'").fetchone()[0]
     except Exception:
         return None

@@ -243,6 +243,7 @@ class Worker(BackupPart, SourcesPart, ScanPart, AnalysisPart, UprightPart):
         # to its client.
         self._owner: dict[str, str] = {r["asset_id"]: r["source"] for r in
                                        self.db.execute("SELECT asset_id, source FROM asset WHERE source != ''")}
+        backbone.use_new(s.data_dir)   # before anything opens the current one
         self.tx = Taxonomy(self.db, langs=s.langs, user_agent=s.user_agent, backbone=s.backbone_path if s.gbif_local else None)
         self._analyzer = analyzer
         self._device: str | None = None   # device of the loaded models (None: provided from outside)
@@ -1238,7 +1239,7 @@ class Worker(BackupPart, SourcesPart, ScanPart, AnalysisPart, UprightPart):
             backbone.install(self.s.data_dir, self.s.user_agent, lambda state, version: self.backbone_state.update(state=state, version=version))
         except Exception as e:
             self.backbone_state.update(state="error", error=str(e)[:200])
-            log.exception("local GBIF taxonomy unavailable, the GBIF API is still used")
+            log.exception("local GBIF taxonomy not updated: %s", "the current one stays in use" if self.tx.local else "the GBIF API is still used")
 
     def loop(self) -> None:
         self.loop_started = True

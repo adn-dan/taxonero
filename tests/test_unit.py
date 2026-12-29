@@ -5820,3 +5820,114 @@ def test_public_page_never_downloads_the_models(tmp_path, monkeypatch):
     with pytest.raises(AttributeError):   # the made-up models cannot analyse: they were asked for, that is enough
         web.post("/api/public/identify", content=_image((80, 60), "PNG"))
     assert loaded
+
+
+def _gbif_server(monkeypatch, files: dict, version="2026-12-01"):
+    """GBIF giving the version of its taxonomy and the archive. files: archive, cut (bytes sent before each cut), resumes,
+    api (status). Returns the Range headers received."""
+    from taxonero import backbone
+    asked, real = [], httpx.Client
+
+    class Body(httpx.SyncByteStream):
+        def __init__(self, data, cut):
+            self.data, self.cut = data, cut
+
+        def __iter__(self):
+            yield self.data[:self.cut] if self.cut is not None else self.data
+            if self.cut is not None:
+                raise httpx.ReadError("cut")
+
+    def answer(req):
+        if str(req.url) == backbone.DATASET:
+            return httpx.Response(files.get("api", 200), json={"pubDate": version + "T00:00:00"})
+        data, asked_range = files["archive"], req.headers.get("range")
+        asked.append(asked_range)
+        start = int(asked_range[6:-1]) if asked_range and files.get("resumes", True) else 0
+        if start >= len(data):
+            return httpx.Response(416, headers={"content-range": f"bytes */{len(data)}"})
+        cut = files["cuts"].pop(0) if files.get("cuts") else None
+        head = {"content-range": f"bytes {start}-{len(data) - 1}/{len(data)}"} if start else {"content-length": str(len(data))}
+        return httpx.Response(206 if start else 200, headers=head, stream=Body(data[start:], cut))
+    monkeypatch.setattr(backbone.httpx, "Client", lambda **k: real(transport=httpx.MockTransport(answer), **k))
+    monkeypatch.setattr(backbone, "RETRY_S", 0)
+    return asked
+
+
+def _gbif_archive(names) -> bytes:
+    import io
+    import zipfile
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        rows = [[str(i + 1), "", "", "", "", n, "", n, *n.split(), "", "species", "", "", "accepted", "", "", *["x"] * 6] for i, n in enumerate(names)]
+        z.writestr("Taxon.tsv", "\n".join("\t".join(r) for r in [["h"] * 23, *rows]) + "\n")
+        z.writestr("VernacularName.tsv", "h\n")
+    return buf.getvalue()
+
+
+def test_new_taxonomy_resumes_and_replaces_the_old_one_only_once_built(tmp_path, monkeypatch):
+    from taxonero import backbone
+    from taxonero.backbone import Backbone, install, local_version
+    out, states = tmp_path / "gbif-backbone.sqlite", []
+    old = tmp_path / "old.zip"
+    old.write_bytes(_gbif_archive(["Parus major"]))
+    backbone.build(old, out, "2023-08-28")
+    old.unlink()
+    (tmp_path / "gbif-backbone.zip").write_bytes(b"left by 0.7.0")
+    has = lambda name: Backbone(out).match(name) is not None
+    left = lambda: sorted(p.name for p in tmp_path.iterdir())
+    run = lambda: install(tmp_path, "test", lambda state, version: states.append((state, version)))
+    files = {"archive": _gbif_archive(["Parus major", "Turdus merula"])}
+    asked = _gbif_server(monkeypatch, files)
+
+    # Nothing arrives any more: the old one stays, and what was received too.
+    files["cuts"] = [100, 50, 0, 0, 0]
+    with pytest.raises(httpx.ReadError):
+        run()
+    assert asked == [None, "bytes=100-", "bytes=150-", "bytes=150-", "bytes=150-"]
+    assert left() == ["gbif-backbone-2026-12-01.zip.part", "gbif-backbone.sqlite"] and has("Parus major")
+    assert states[-1] == ("downloading", "2023-08-28")   # the one in use
+
+    # Damaged: refused, the old one stays, downloaded again from the start.
+    good, asked[:] = files["archive"], []
+    files["archive"] = good[:200] + bytes(len(good) - 200)
+    with pytest.raises(Exception):
+        run()
+    assert asked == ["bytes=150-"] and left() == ["gbif-backbone.sqlite"] and local_version(out) == "2023-08-28"
+
+    # Next start, with a cut, on a server that does not resume.
+    files.update(archive=good, cuts=[120], resumes=False)
+    assert run() == out and states[-1] == ("ready", "2026-12-01")
+    assert left() == ["gbif-backbone.sqlite"] and has("Turdus merula")
+    asked[:] = []
+    run()
+    assert asked == []   # up to date
+
+
+def test_taxonomy_ready_while_gbif_is_down(tmp_path, monkeypatch):
+    from taxonero import backbone
+    states = []
+    run = lambda: backbone.install(tmp_path, "test", lambda *a: states.append(a))
+    _gbif_server(monkeypatch, {"api": 503})
+    with pytest.raises(httpx.HTTPStatusError):   # none here: nothing to fall back on
+        run()
+    (tmp_path / "a.zip").write_bytes(_gbif_archive(["Parus major"]))
+    backbone.build(tmp_path / "a.zip", tmp_path / "gbif-backbone.sqlite", "2023-08-28")
+    run()
+    assert states == [("ready", "2023-08-28")]
+
+
+def test_new_taxonomy_waits_for_the_next_start_when_the_old_one_is_open(tmp_path, monkeypatch):
+    """Windows refuses to replace an open file: the new database is kept, then used at the next start."""
+    from taxonero import backbone
+    out, new = tmp_path / "gbif-backbone.sqlite", tmp_path / backbone.NEW
+    (tmp_path / "a.zip").write_bytes(_gbif_archive(["Parus major"]))
+    backbone.build(tmp_path / "a.zip", out, "2023-08-28")
+    files, real, states = {"archive": _gbif_archive(["Turdus merula"])}, Path.replace, []
+    asked = _gbif_server(monkeypatch, files)
+    with monkeypatch.context() as m:
+        m.setattr(Path, "replace", lambda self, to: (_ for _ in ()).throw(PermissionError(13, "in use")) if self == new else real(self, to))
+        for _ in range(2):   # not downloaded a second time
+            backbone.install(tmp_path, "test", lambda *a: states.append(a))
+    assert len(asked) == 1 and states[-1] == ("ready", "2023-08-28") and backbone.local_version(out) == "2023-08-28"
+    _local_worker(tmp_path)
+    assert backbone.local_version(out) == "2026-12-01" and not new.exists()
