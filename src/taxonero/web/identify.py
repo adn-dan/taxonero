@@ -142,6 +142,8 @@ def register(app, c) -> None:
         """Same identification as the dashboard page, for anyone: the image stays in memory for the duration of the
         analysis and nothing is written. The answer says what is recognised (names, candidates, public links), never
         anything about the photos of the collection."""
+        if not w.models_loaded and not models_on_disk(w.s):   # several GB: never downloaded at the request of a stranger
+            raise HTTPException(503, {"code": "public_not_ready", "message": "not ready yet: try again later"}, headers={"Retry-After": "600"})
         ip, now = request.client.host if request.client else "", time.monotonic()
         with public_lock:
             for k in [k for k, v in public_hits.items() if now - v[-1] >= PUBLIC_WINDOW]:   # addresses gone quiet

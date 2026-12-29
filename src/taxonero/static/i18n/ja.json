@@ -764,6 +764,7 @@
  "set.public_identify.link": "共有するアドレス: {url}",
  "err.too_many_requests": "送信された画像が多すぎます。数分後にもう一度お試しください",
  "err.public_busy": "混み合っています。少し待ってからもう一度お試しください",
+ "err.public_not_ready": "まだ準備ができていません。しばらくしてからもう一度お試しください",
  "facts.title": "概要",
  "facts.season_photo": "地域の月別観察数（GBIF、この写真の周囲約 500 km）",
  "facts.season_photos": "地域の月別観察数（GBIF、あなたの写真の周囲約 500 km）",

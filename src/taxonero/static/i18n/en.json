@@ -804,6 +804,7 @@
  "set.public_identify.link": "Address to share: {url}",
  "err.too_many_requests": "too many images sent: try again in a few minutes",
  "err.public_busy": "service busy: try again in a moment",
+ "err.public_not_ready": "not ready yet: try again later",
  "facts.title": "At a glance",
  "facts.season_photo": "Observations per month in the region (GBIF, about 500 km around this photo)",
  "facts.season_photos": "Observations per month in the region (GBIF, about 500 km around your photos)",

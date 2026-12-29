@@ -886,6 +886,7 @@
  "set.public_identify.link": "Adres do udostępnienia: {url}",
  "err.too_many_requests": "wysłano zbyt wiele obrazów: spróbuj ponownie za kilka minut",
  "err.public_busy": "usługa zajęta: spróbuj ponownie za chwilę",
+ "err.public_not_ready": "jeszcze niegotowe: spróbuj ponownie później",
  "facts.title": "W skrócie",
  "facts.season_photo": "Obserwacje w poszczególnych miesiącach w regionie (GBIF, około 500 km wokół tego zdjęcia)",
  "facts.season_photos": "Obserwacje w poszczególnych miesiącach w regionie (GBIF, około 500 km wokół twoich zdjęć)",

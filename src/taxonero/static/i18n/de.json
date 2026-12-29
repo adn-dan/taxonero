@@ -804,6 +804,7 @@
  "set.public_identify.link": "Adresse zum Teilen: {url}",
  "err.too_many_requests": "zu viele Bilder gesendet: versuche es in ein paar Minuten erneut",
  "err.public_busy": "Dienst ausgelastet: versuche es gleich noch einmal",
+ "err.public_not_ready": "noch nicht bereit: versuche es später noch einmal",
  "facts.title": "Auf einen Blick",
  "facts.season_photo": "Beobachtungen pro Monat in der Region (GBIF, etwa 500 km um dieses Foto)",
  "facts.season_photos": "Beobachtungen pro Monat in der Region (GBIF, etwa 500 km um deine Fotos)",

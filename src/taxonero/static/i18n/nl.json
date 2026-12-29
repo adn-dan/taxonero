@@ -804,6 +804,7 @@
  "set.public_identify.link": "Adres om te delen: {url}",
  "err.too_many_requests": "te veel afbeeldingen verzonden: probeer het over een paar minuten opnieuw",
  "err.public_busy": "dienst bezet: probeer het zo meteen opnieuw",
+ "err.public_not_ready": "nog niet klaar: probeer het later opnieuw",
  "facts.title": "In het kort",
  "facts.season_photo": "Waarnemingen per maand in de regio (GBIF, ongeveer 500 km rond deze foto)",
  "facts.season_photos": "Waarnemingen per maand in de regio (GBIF, ongeveer 500 km rond je foto's)",

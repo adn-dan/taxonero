@@ -5805,3 +5805,18 @@ def test_failed_loading_leaves_nothing_behind(tmp_path, monkeypatch):
         w.analyzer
     w.unload_models()
     assert not w._models_loading and not w._analyzer_lock.locked()
+
+
+def test_public_page_never_downloads_the_models(tmp_path, monkeypatch):
+    """Several GB at the request of a stranger: refused until they are there; loading them from the disk is allowed."""
+    from taxonero.web import identify
+    s, w, web = _photo_app(tmp_path, device="cpu", public_identify=True)
+    started, go, loaded = _slow_models(w, monkeypatch)
+    monkeypatch.setattr(identify, "models_on_disk", lambda s: False)
+    r = web.post("/api/public/identify", content=_image((80, 60), "PNG"))
+    assert (r.status_code, r.json()["detail"]["code"]) == (503, "public_not_ready") and not started.is_set()
+    monkeypatch.setattr(identify, "models_on_disk", lambda s: True)
+    go.set()
+    with pytest.raises(AttributeError):   # the made-up models cannot analyse: they were asked for, that is enough
+        web.post("/api/public/identify", content=_image((80, 60), "PNG"))
+    assert loaded

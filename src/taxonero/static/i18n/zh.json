@@ -764,6 +764,7 @@
  "set.public_identify.link": "分享地址：{url}",
  "err.too_many_requests": "发送的图片过多：请几分钟后再试",
  "err.public_busy": "服务繁忙：请稍后再试",
+ "err.public_not_ready": "尚未就绪：请稍后再试",
  "facts.title": "概览",
  "facts.season_photo": "该地区各月观察数（GBIF，这张照片周围约 500 公里）",
  "facts.season_photos": "该地区各月观察数（GBIF，你的照片周围约 500 公里）",

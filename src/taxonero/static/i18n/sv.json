@@ -804,6 +804,7 @@
  "set.public_identify.link": "Adress att dela: {url}",
  "err.too_many_requests": "för många bilder skickade: försök igen om några minuter",
  "err.public_busy": "tjänsten är upptagen: försök igen om en stund",
+ "err.public_not_ready": "inte redo än: försök igen senare",
  "facts.title": "I korthet",
  "facts.season_photo": "Observationer per månad i regionen (GBIF, cirka 500 km runt det här fotot)",
  "facts.season_photos": "Observationer per månad i regionen (GBIF, cirka 500 km runt dina foton)",

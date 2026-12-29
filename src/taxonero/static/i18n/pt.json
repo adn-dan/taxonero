@@ -845,6 +845,7 @@
  "set.public_identify.link": "Endereço a partilhar: {url}",
  "err.too_many_requests": "demasiadas imagens enviadas: tenta de novo dentro de alguns minutos",
  "err.public_busy": "serviço ocupado: tenta de novo dentro de momentos",
+ "err.public_not_ready": "ainda não está pronto: tenta de novo mais tarde",
  "facts.title": "Em resumo",
  "facts.season_photo": "Observações por mês na região (GBIF, cerca de 500 km em redor desta foto)",
  "facts.season_photos": "Observações por mês na região (GBIF, cerca de 500 km em redor das tuas fotos)",

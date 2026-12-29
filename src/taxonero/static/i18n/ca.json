@@ -845,6 +845,7 @@
  "set.public_identify.link": "Adreça per compartir: {url}",
  "err.too_many_requests": "massa imatges enviades: torna-ho a provar d'aquí a uns minuts",
  "err.public_busy": "servei ocupat: torna-ho a provar d'aquí a un moment",
+ "err.public_not_ready": "encara no està a punt: torna-ho a provar més tard",
  "facts.title": "En resum",
  "facts.season_photo": "Observacions per mes a la regió (GBIF, uns 500 km al voltant d'aquesta foto)",
  "facts.season_photos": "Observacions per mes a la regió (GBIF, uns 500 km al voltant de les teves fotos)",
