@@ -312,7 +312,7 @@
  "models.advice.gpu_unknown": "Es desconeix la memòria de la GPU: {name} podria no cabre-hi.",
  "models.advice.gpu_small": "La GPU té {have} GB de memòria, se'n recomanen {need} per a {name}.",
  "models.advice.ram_low": "L'aplicació pot utilitzar {have} GB de memòria, se'n recomanen {need} per a {name}.",
- "models.advice.groups": "{name} troba més espècies en total, però menys tortugues i bolets a les nostres mesures.",
+ "models.advice.groups": "{name} és una mica més precís a les nostres mesures, però la diferència es pot deure a l'atzar.",
  "models.advice.not_measured": "{name} encara no s'ha mesurat en una GPU.",
  "models.advice.ok": "La teva GPU té {have} GB de memòria, prou per a aquest model més precís.",
  "models.ram": "{gb} GB de memòria recomanats",

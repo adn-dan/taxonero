@@ -301,7 +301,7 @@
  "models.advice.gpu_unknown": "GPU:ns minne är okänt: {name} kanske inte får plats.",
  "models.advice.gpu_small": "GPU:n har {have} GB minne, {need} rekommenderas för {name}.",
  "models.advice.ram_low": "Programmet kan använda {have} GB minne, {need} rekommenderas för {name}.",
- "models.advice.groups": "{name} hittar fler arter totalt, men färre sköldpaddor och svampar i våra mätningar.",
+ "models.advice.groups": "{name} är något mer träffsäker i våra mätningar, men skillnaden kan bero på slumpen.",
  "models.advice.not_measured": "{name} har ännu inte mätts på en GPU.",
  "models.advice.ok": "Din GPU har {have} GB minne, tillräckligt för denna noggrannare modell.",
  "models.ram": "{gb} GB minne rekommenderas",

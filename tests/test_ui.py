@@ -1865,7 +1865,7 @@ def test_choice_of_the_identification_model(page):
             c["active"] = c["id"] == state["active"]
             c["on_disk"] = c["id"] == "bioclip-2" or state["on_disk"]
             if c["id"] == HUGE:
-                c.update(ok=394, n=563)
+                c.update(ok=429, n=569)
             c["risks"] = advice.risks(classifiers.get(c["id"]), cpu, 4.0)
         m.update(advice=advice.recommend(cpu, 4.0), switch=state["switch"], outdated=state["outdated"], memory_limit_gb=4.0, speed={"median_s": 6.0})
         m["hardware"]["device"] = "cpu"
@@ -1886,13 +1886,13 @@ def test_choice_of_the_identification_model(page):
     card = page.locator("#classifiercard")
     assert card.locator("[data-active=bioclip-2]").is_visible() and card.locator("[data-classifier]").count() == 1
     text = card.inner_text()
-    assert "394" in text and "10 Go" in text and f"{classifiers.get(HUGE).download_gb:.1f}".replace(".", ",") in text
+    assert "429" in text and "10 Go" in text and f"{classifiers.get(HUGE).download_gb:.1f}".replace(".", ",") in text
     assert card.locator(".advbadge").count() == 1 and "Recommandé pour ton matériel" in card.locator(".setrow", has_text="BioCLIP 2 ").first.inner_text()
     _no_overflow(page)
     page.click(f"[data-classifier='{HUGE}']")
     page.wait_for_selector("#classifiercard .syncbar")
     # Advised against (slower without a GPU, not enough memory): said, then respected.
-    assert sent == [{"classifier_model": HUGE}] and asked[0].count("⚠️") == 3 and "tortues" in asked[0] and "4 Go" in asked[0] and "10" in asked[0]
+    assert sent == [{"classifier_model": HUGE}] and asked[0].count("⚠️") == 3 and "hasard" in asked[0] and "4 Go" in asked[0] and "10" in asked[0]
     assert card.locator("[data-classifier]").is_disabled()
     _no_overflow(page)
     # Refused by the disk: the other model stays, and the page says why.
@@ -1944,7 +1944,7 @@ def test_model_advised_for_the_hardware(page, monkeypatch, card_gb, measured, be
     page.click("#settab-models")
     row = lambda i: page.locator("#classifiercard .setrow").nth(i)
     advised = int(card_gb > 10 and measured and better)
-    reason = "assez pour ce modèle" if advised else "12 sont conseillés" if card_gb < 10 else "tortues" if not better else "pas encore été mesuré"
+    reason = "assez pour ce modèle" if advised else "12 sont conseillés" if card_gb < 10 else "hasard" if not better else "pas encore été mesuré"
     assert page.locator("#classifiercard .advbadge").count() == 1 and reason in row(advised).locator(".advised").inner_text()
     assert ("(provisoire)" in row(1).inner_text()) == (not measured) and "pas encore mesurée" in row(0).inner_text()
     assert ("arrêtée brutalement" in page.inner_text("#classifiercard .modelstate")) == killed

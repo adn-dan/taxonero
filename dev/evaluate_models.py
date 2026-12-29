@@ -54,9 +54,9 @@ FROZEN = {"2": ("bioclip-2", 1.0, .5, .7, .85), "2.5": ("bioclip-2.5-huge", 1.7,
 TITLES = {"2": "BioCLIP 2", "2.5": "2.5 Huge"}
 GAIN, LOSS, GROUP, DRAWS = 2.0, 5.0, 30, 10_000
 # First half, already known (dev/benchmark_app.py table, dev/benchmark_models.py score).
-KNOWN = {("always", "2"): ((494, 98), (239, 16)), ("always", "2.5"): ((470, 59), (239, 10)),
-         ("fallback", "2"): ((469, 76), (222, 8)), ("fallback", "2.5"): ((447, 41), (225, 4))}
-KNOWN_SUBJECT = {("2", "geo"): 411, ("2", "alone"): 350, ("2.5", "geo"): 440, ("2.5", "alone"): 412}   # temperature 1
+KNOWN = {("always", "2"): ((560, 109), (273, 19)), ("always", "2.5"): ((521, 62), (271, 15)),
+         ("fallback", "2"): ((526, 81), (260, 14)), ("fallback", "2.5"): ((494, 41), (260, 11))}
+KNOWN_SUBJECT = {("2", "geo"): 444, ("2", "alone"): 350, ("2.5", "geo"): 454, ("2.5", "alone"): 412}   # temperature 1
 
 
 def check_settings() -> None:

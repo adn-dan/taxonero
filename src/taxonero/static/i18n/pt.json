@@ -312,7 +312,7 @@
  "models.advice.gpu_unknown": "A memória da GPU é desconhecida: {name} pode não caber.",
  "models.advice.gpu_small": "A GPU tem {have} GB de memória, são aconselhados {need} para {name}.",
  "models.advice.ram_low": "A aplicação pode usar {have} GB de memória, são aconselhados {need} para {name}.",
- "models.advice.groups": "{name} encontra mais espécies no total, mas menos tartarugas e fungos nas nossas medições.",
+ "models.advice.groups": "{name} é um pouco mais preciso nas nossas medições, mas a diferença pode dever-se ao acaso.",
  "models.advice.not_measured": "{name} ainda não foi medido numa GPU.",
  "models.advice.ok": "A tua GPU tem {have} GB de memória, suficiente para este modelo mais preciso.",
  "models.ram": "{gb} GB de memória aconselhados",

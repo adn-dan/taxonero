@@ -290,7 +290,7 @@
  "models.advice.gpu_unknown": "GPU のメモリ容量が不明なため、{name} が収まらない可能性があります。",
  "models.advice.gpu_small": "GPU のメモリは {have} GB ですが、{name} には {need} GB を推奨します。",
  "models.advice.ram_low": "アプリケーションが使えるメモリは {have} GB ですが、{name} には {need} GB を推奨します。",
- "models.advice.groups": "{name} は全体ではより多くの種を当てますが、測定ではカメと菌類の正解が減りました。",
+ "models.advice.groups": "{name} は測定ではわずかに正確ですが、その差は偶然の可能性があります。",
  "models.advice.not_measured": "{name} はまだ GPU で測定されていません。",
  "models.advice.ok": "GPU のメモリは {have} GB あり、より正確なこのモデルに十分です。",
  "models.ram": "メモリ {gb} GB を推奨",

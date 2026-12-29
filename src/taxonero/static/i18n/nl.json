@@ -301,7 +301,7 @@
  "models.advice.gpu_unknown": "Het geheugen van de GPU is onbekend: {name} past er misschien niet in.",
  "models.advice.gpu_small": "De GPU heeft {have} GB geheugen, voor {name} wordt {need} aanbevolen.",
  "models.advice.ram_low": "De toepassing kan {have} GB geheugen gebruiken, voor {name} wordt {need} aanbevolen.",
- "models.advice.groups": "{name} vindt in totaal meer soorten, maar minder schildpadden en paddenstoelen in onze metingen.",
+ "models.advice.groups": "{name} is iets nauwkeuriger in onze metingen, maar het verschil kan toeval zijn.",
  "models.advice.not_measured": "{name} is nog niet gemeten op een GPU.",
  "models.advice.ok": "Je GPU heeft {have} GB geheugen, genoeg voor dit nauwkeurigere model.",
  "models.ram": "{gb} GB geheugen aanbevolen",

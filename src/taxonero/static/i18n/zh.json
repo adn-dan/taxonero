@@ -290,7 +290,7 @@
  "models.advice.gpu_unknown": "GPU 显存大小未知：{name} 可能放不下。",
  "models.advice.gpu_small": "GPU 有 {have} GB 显存，{name} 建议 {need} GB。",
  "models.advice.ram_low": "应用程序可使用 {have} GB 内存，{name} 建议 {need} GB。",
- "models.advice.groups": "{name} 总体上识别出更多物种，但在我们的测量中，龟类和真菌识别得较少。",
+ "models.advice.groups": "{name} 在我们的测量中略微更准确，但这一差距可能出于偶然。",
  "models.advice.not_measured": "{name} 尚未在 GPU 上测量。",
  "models.advice.ok": "你的 GPU 有 {have} GB 显存，足以运行这个更准确的模型。",
  "models.ram": "建议 {gb} GB 内存",

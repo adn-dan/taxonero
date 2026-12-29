@@ -301,7 +301,7 @@
  "models.advice.gpu_unknown": "La mémoire de la carte graphique est inconnue : {name} pourrait ne pas y tenir.",
  "models.advice.gpu_small": "La carte graphique a {have} Go de mémoire, {need} sont conseillés pour {name}.",
  "models.advice.ram_low": "L'application peut utiliser {have} Go de mémoire, {need} sont conseillés pour {name}.",
- "models.advice.groups": "{name} trouve plus d'espèces au total, mais moins de tortues et de champignons dans nos mesures.",
+ "models.advice.groups": "{name} est un peu plus juste dans nos mesures, mais l'écart peut être dû au hasard.",
  "models.advice.not_measured": "{name} n'a pas encore été mesuré sur une carte graphique.",
  "models.advice.ok": "Ta carte graphique a {have} Go de mémoire, assez pour ce modèle plus précis.",
  "models.ram": "{gb} Go de mémoire conseillés",

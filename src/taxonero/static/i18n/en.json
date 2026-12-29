@@ -301,7 +301,7 @@
  "models.advice.gpu_unknown": "The memory of the GPU is unknown: {name} might not fit.",
  "models.advice.gpu_small": "The GPU has {have} GB of memory, {need} are advised for {name}.",
  "models.advice.ram_low": "The application can use {have} GB of memory, {need} are advised for {name}.",
- "models.advice.groups": "{name} finds more species overall, but fewer turtles and fungi in our measurements.",
+ "models.advice.groups": "{name} is slightly more accurate in our measurements, but the difference may be due to chance.",
  "models.advice.not_measured": "{name} has not been measured on a GPU yet.",
  "models.advice.ok": "Your GPU has {have} GB of memory, enough for this more accurate model.",
  "models.ram": "{gb} GB of memory advised",

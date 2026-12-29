@@ -101,7 +101,7 @@ SPECS = {s.id: s for s in (
          weights=File("imageomics/bioclip-2", "open_clip_model.safetensors", 1_710_517_724),
          embeddings=File(_TOL, "embeddings/txt_emb_species.npy", 2_664_821_888, "dataset"),
          names=File(_TOL, "embeddings/txt_emb_species.json", 91_586_174, "dataset"),
-         config=None, dim=768, species=867_455, ram_gb=6.3, ram_advised_gb=8, better_everywhere=True, accuracy=(375, 563)),
+         config=None, dim=768, species=867_455, ram_gb=6.3, ram_advised_gb=8, better_everywhere=True, accuracy=(416, 569)),
     Spec(id="bioclip-2.5-huge", name="BioCLIP 2.5 Huge", architecture="ViT-H/14", repo=_HUGE,
          weights=File(_HUGE, "open_clip_model.safetensors", 3_944_517_804, None, _HUGE_REV),
          embeddings=File(_TOL, "embeddings/txt_emb_bioclip-2.5-vith14.npy", 3_255_820_416, "dataset", _HUGE_TEXTS),
@@ -120,8 +120,9 @@ SPECS = {s.id: s for s in (
          # Weights and lists are read at each photo: with 7 GB instead of 8.1, four times slower per photo (dev/measure_app.py).
          # GPU: PROVISIONAL, the card and the memory limit the measure is planned with.
          ram_gb=8.1, ram_advised_gb=10, ram_with_gpu_gb=8, gpu_gb=12, gpu_measured=False,
-         # +3.4 points of exact species, fewer wrong confirmations, but 3 turtles out of 32 and 2 fungi out of 34 lost.
-         better_everywhere=False, accuracy=(394, 563)),
+         # +2.3 points of exact species on the first half of the photos (interval: -0.9 to +5.5), 2 arachnids out of 30 lost. The
+         # second half was measured with location checks distorted by the lists GBIF cuts: withdrawn, to be measured again.
+         better_everywhere=False, accuracy=(429, 569)),
 )}
 
 

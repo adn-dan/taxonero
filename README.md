@@ -179,43 +179,40 @@ confirmation that states the risk, then is respected. It is refused only if impo
 | Download | ~4.5 GB | ~7.6 GB |
 | Time of the identification step, on a CPU | 1 | about 2 times longer |
 | Memory of the whole application, on a CPU | 6.3 GB | 8.1 GB |
-| Exact species, with the geographic filter | 375 (66.6 %) | 394 (70.0 %) |
-| Exact species, without this filter | 333 (59.1 %) | 371 (65.9 %) |
-| Species proposed | 470, 83 wrong (17.7 %) | 456, 63 wrong (13.8 %) |
-| Confirmed automatically | 226, 16 wrong (7.1 %) | 208, 10 wrong (4.8 %) |
+| Exact species, with the geographic filter | 416 (73.1 %) | 429 (75.4 %) |
+| Exact species, without this filter | 334 (58.7 %) | 390 (68.5 %) |
+| Species proposed | 560, 109 wrong (19.5 %) | 521, 62 wrong (11.9 %) |
+| Confirmed automatically | 273, 19 wrong (7.0 %) | 271, 15 wrong (5.5 %) |
 
-Whole application, OWLv2 on every photo, on 563 recent iNaturalist photos of 10 groups that served for no setting
-(`dev/evaluate_models.py`, run only once). A second subject on the photo, which the observation does not name, counts as an
-error for both models.
+Whole application, OWLv2 on every photo, on 569 recent iNaturalist photos of 10 groups (`dev/evaluate_models.py`). A second
+subject on the photo, which the observation does not name, counts as an error for both models. **These photos also served to
+choose the thresholds of BioCLIP 2.5**, which may favour it a little.
 
-**BioCLIP 2.5 Huge stays an option.** To become the default of new installations with a GPU, it had to meet four conditions,
-written before the measurement:
+**The figures published with 0.7.0 are withdrawn.** They came from 563 other photos, kept for a single final measurement, but
+GBIF was cutting its lists without saying so and local species were taken for absent (fixed in 0.7.2). The error weighed more
+on BioCLIP 2: on the photos above, it goes from 66.1 to 73.1 % once fixed, BioCLIP 2.5 from 71.4 to 75.4 %.
 
-1. at least 2 more points of exact species: **yes**, +3.4 points (95 % interval: +0.2 to +6.6);
-2. no more errors in the automatic confirmations: **yes**, 4.8 % instead of 7.1 % (difference from -5.6 to +1.0 points: it
-   may be due to chance);
-3. no group of at least 30 photos loses more than 5 points: **no**, turtles -9.4 points, fungi -5.9 points;
-4. the analysis fits in the memory of the advised card: **not measured yet**, the 12 GB shown are provisional.
+**BioCLIP 2.5 Huge stays an option.** Its lead is +2.3 points of exact species, and may be due to chance (95 % interval: -0.9
+to +5.5). It proposes clearly fewer wrong species (-7.6 points, from -10.8 to -4.3). The memory it needs on a GPU is **not
+measured yet**: the 12 GB shown are provisional.
 
 | Exact species, per group | Photos | BioCLIP 2 | BioCLIP 2.5 Huge |
 |---|---|---|---|
-| Birds | 63 | 54 | 57 |
-| Mammals | 39 | 30 | 33 |
-| Lizards and snakes | 85 | 59 | 60 |
-| Turtles | 32 | 24 | 21 |
-| Amphibians | 56 | 40 | 40 |
-| Bony fish | 84 | 43 | 48 |
-| Insects | 77 | 56 | 59 |
-| Arachnids | 29 | 19 | 23 |
-| Plants | 64 | 30 | 35 |
-| Fungi | 34 | 20 | 18 |
+| Birds | 65 | 52 | 54 |
+| Mammals | 40 | 33 | 32 |
+| Lizards and snakes | 83 | 61 | 62 |
+| Turtles | 32 | 27 | 27 |
+| Amphibians | 58 | 48 | 47 |
+| Bony fish | 83 | 50 | 54 |
+| Insects | 79 | 68 | 66 |
+| Arachnids | 30 | 26 | 24 |
+| Plants | 64 | 37 | 44 |
+| Fungi | 35 | 14 | 19 |
 
-The two groups that go down do so by 3 photos (turtles) and 2 photos (fungi). **This does not prove that BioCLIP 2.5 is worse on
-them**: with so few photos, the 95 % interval goes from -26.3 to +6.5 points for turtles, and from -24.5 to +12.5 for fungi. The
-rises of the other groups are just as uncertain. The condition had been written before the measurement, so it applies as it is.
+With so few photos per group, most of these differences may be due to chance.
 
-With OWLv2 as fallback (default on a CPU), for information: 386 exact species with BioCLIP 2 and 399 with BioCLIP 2.5 (+2.3
-points, from -0.5 to +5.1), 211 automatic confirmations with 10 wrong and 200 with 6 wrong.
+With OWLv2 as fallback (default on a CPU): 424 exact species with BioCLIP 2 and 438 with BioCLIP 2.5 (+2.5 points, from -0.5 to
++5.5), 260 automatic confirmations with 14 wrong and 260 with 11 wrong.
 
 - **The list of names** published with BioCLIP 2.5 has almost no reptiles nor bony fish. Taxonero adds 70,872 names:
   52,362 that were shifted in the list, and 18,510 left out by its authors but accepted by GBIF. The latter were hardly

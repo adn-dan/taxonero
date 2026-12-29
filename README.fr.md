@@ -180,44 +180,40 @@ est impossible (disque plein, fichiers absents).
 | Téléchargement | ~4,5 Go | ~7,6 Go |
 | Temps de l'identification, sur processeur | 1 | environ 2 fois plus long |
 | Mémoire de l'application entière, sur processeur | 6,3 Go | 8,1 Go |
-| Espèce exacte, avec le filtre géographique | 375 (66,6 %) | 394 (70,0 %) |
-| Espèce exacte, sans ce filtre | 333 (59,1 %) | 371 (65,9 %) |
-| Espèces proposées | 470, dont 83 fausses (17,7 %) | 456, dont 63 fausses (13,8 %) |
-| Validées automatiquement | 226, dont 16 fausses (7,1 %) | 208, dont 10 fausses (4,8 %) |
+| Espèce exacte, avec le filtre géographique | 416 (73,1 %) | 429 (75,4 %) |
+| Espèce exacte, sans ce filtre | 334 (58,7 %) | 390 (68,5 %) |
+| Espèces proposées | 560, dont 109 fausses (19,5 %) | 521, dont 62 fausses (11,9 %) |
+| Validées automatiquement | 273, dont 19 fausses (7,0 %) | 271, dont 15 fausses (5,5 %) |
 
-Application entière, OWLv2 sur chaque photo, sur 563 photos iNaturalist récentes de 10 groupes qui n'ont servi à aucun réglage
-(`dev/evaluate_models.py`, lancé une seule fois). Un second sujet sur la photo, que l'observation ne nomme pas, compte comme
-une erreur pour les deux modèles.
+Application entière, OWLv2 sur chaque photo, sur 569 photos iNaturalist récentes de 10 groupes (`dev/evaluate_models.py`). Un
+second sujet sur la photo, que l'observation ne nomme pas, compte comme une erreur pour les deux modèles. **Ces photos ont aussi
+servi à choisir les seuils de BioCLIP 2.5**, ce qui peut l'avantager un peu.
 
-**BioCLIP 2.5 Huge reste une option.** Pour devenir le modèle par défaut des nouvelles installations avec GPU, il devait
-remplir quatre conditions, écrites avant la mesure :
+**Les chiffres publiés avec la 0.7.0 sont retirés.** Ils venaient de 563 autres photos, gardées pour une seule mesure finale,
+mais GBIF coupait ses listes sans le dire et des espèces locales passaient pour absentes (corrigé dans la 0.7.2). L'erreur
+pesait plus sur BioCLIP 2 : sur les photos ci-dessus, il passe de 66,1 à 73,1 % une fois corrigé, BioCLIP 2.5 de 71,4 à 75,4 %.
 
-1. au moins 2 points d'espèces exactes en plus : **oui**, +3,4 points (intervalle à 95 % : +0,2 à +6,6) ;
-2. pas plus d'erreurs dans les validations automatiques : **oui**, 4,8 % au lieu de 7,1 % (écart de -5,6 à +1,0 point : il
-   peut être dû au hasard) ;
-3. aucun groupe d'au moins 30 photos ne perd plus de 5 points : **non**, tortues -9,4 points, champignons -5,9 points ;
-4. l'analyse tient dans la mémoire de la carte conseillée : **pas encore mesuré**, les 12 Go affichés sont provisoires.
+**BioCLIP 2.5 Huge reste une option.** Son avance est de +2,3 points d'espèces exactes, et peut être due au hasard (intervalle à
+95 % : -0,9 à +5,5). Il propose nettement moins d'espèces fausses (-7,6 points, de -10,8 à -4,3). La mémoire qu'il demande sur
+un GPU n'est **pas encore mesurée** : les 12 Go affichés sont provisoires.
 
 | Espèces exactes, par groupe | Photos | BioCLIP 2 | BioCLIP 2.5 Huge |
 |---|---|---|---|
-| Oiseaux | 63 | 54 | 57 |
-| Mammifères | 39 | 30 | 33 |
-| Lézards et serpents | 85 | 59 | 60 |
-| Tortues | 32 | 24 | 21 |
-| Amphibiens | 56 | 40 | 40 |
-| Poissons osseux | 84 | 43 | 48 |
-| Insectes | 77 | 56 | 59 |
-| Arachnides | 29 | 19 | 23 |
-| Plantes | 64 | 30 | 35 |
-| Champignons | 34 | 20 | 18 |
+| Oiseaux | 65 | 52 | 54 |
+| Mammifères | 40 | 33 | 32 |
+| Lézards et serpents | 83 | 61 | 62 |
+| Tortues | 32 | 27 | 27 |
+| Amphibiens | 58 | 48 | 47 |
+| Poissons osseux | 83 | 50 | 54 |
+| Insectes | 79 | 68 | 66 |
+| Arachnides | 30 | 26 | 24 |
+| Plantes | 64 | 37 | 44 |
+| Champignons | 35 | 14 | 19 |
 
-Les deux groupes en baisse le sont de 3 photos (tortues) et 2 photos (champignons). **Cela ne prouve pas que BioCLIP 2.5 y soit
-moins bon** : avec si peu de photos, l'intervalle à 95 % va de -26,3 à +6,5 points pour les tortues, et de -24,5 à +12,5 pour les
-champignons. Les hausses des autres groupes sont tout aussi incertaines. La condition était écrite avant la mesure, elle
-s'applique donc telle quelle.
+Avec si peu de photos par groupe, la plupart de ces écarts peuvent être dus au hasard.
 
-Avec OWLv2 en repli (par défaut sur processeur), pour information : 386 espèces exactes avec BioCLIP 2 et 399 avec BioCLIP 2.5
-(+2,3 points, de -0,5 à +5,1), 211 validations automatiques dont 10 fausses et 200 dont 6 fausses.
+Avec OWLv2 en repli (par défaut sur processeur) : 424 espèces exactes avec BioCLIP 2 et 438 avec BioCLIP 2.5 (+2,5 points, de
+-0,5 à +5,5), 260 validations automatiques dont 14 fausses et 260 dont 11 fausses.
 
 - **La liste de noms** publiée avec BioCLIP 2.5 n'a presque ni reptiles ni poissons osseux. Taxonero ajoute 70 872 noms :
   52 362 qui étaient décalés dans la liste, et 18 510 écartés par ses auteurs mais acceptés par GBIF. Ces derniers sont

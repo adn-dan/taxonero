@@ -301,7 +301,7 @@
  "models.advice.gpu_unknown": "Der Speicher der GPU ist unbekannt: {name} passt vielleicht nicht hinein.",
  "models.advice.gpu_small": "Die GPU hat {have} GB Speicher, für {name} werden {need} empfohlen.",
  "models.advice.ram_low": "Die Anwendung kann {have} GB Arbeitsspeicher nutzen, für {name} werden {need} empfohlen.",
- "models.advice.groups": "{name} findet insgesamt mehr Arten, in unseren Messungen aber weniger Schildkröten und Pilze.",
+ "models.advice.groups": "{name} ist in unseren Messungen etwas genauer, der Unterschied kann aber Zufall sein.",
  "models.advice.not_measured": "{name} wurde noch nicht auf einer GPU gemessen.",
  "models.advice.ok": "Deine GPU hat {have} GB Speicher, genug für dieses genauere Modell.",
  "models.ram": "{gb} GB Arbeitsspeicher empfohlen",
