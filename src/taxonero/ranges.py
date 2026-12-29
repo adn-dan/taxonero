@@ -45,6 +45,12 @@ def cached(db, gbif_key: int, max_age: float = TTL) -> dict | None:
     return None
 
 
+def forget_old(db) -> int:
+    """Range maps too old to be read again (cached): deleted, downloaded again if the species is looked at. No commit."""
+    _ensure_table(db)
+    return db.execute("DELETE FROM taxon_range WHERE fetched < ?", (time.time() - TTL,)).rowcount
+
+
 def grid(hex_per_tile: int) -> tuple[float, float]:
     """Exact geometry of the GBIF grid, measured on its tiles (remaining gap < 0.5 unit, the rounding of the
     vertices): regular flat-top hexagons, columns at a step of TILE / (hexPerTile + 1) starting from 0

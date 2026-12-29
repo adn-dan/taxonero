@@ -1017,6 +1017,7 @@ class Worker(BackupPart, SourcesPart, ScanPart, AnalysisPart, UprightPart):
             for trait in traits.TRAITS:
                 if getattr(self.s, f"{trait}_detection") and allowed():
                     self._soft(report, trait, lambda trait=trait: self.tell_trait(trait))
+            self._soft(report, "cache", self.clean_cache)
             try:
                 self.backup()
             except Exception:   # disk full, permissions: reported, without blocking the cycle

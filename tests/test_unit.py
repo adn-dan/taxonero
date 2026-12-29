@@ -5970,3 +5970,18 @@ def test_addresses_with_wrong_passwords_are_forgotten(tmp_path, monkeypatch):
     assert len(failures) <= 62                                     # those of the last minute
     assert [attempt("192.0.2.1") for _ in range(11)] == [401] * 10 + [429]   # the limit still holds
     assert attempt("192.0.2.1", "right") == 429 and attempt("192.0.2.2", "right") is None
+
+
+def test_outdated_network_answers_are_deleted_once_a_day(tmp_path):
+    from taxonero import ranges
+    s, w = _local_worker(tmp_path)
+    ranges._ensure_table(w.db)
+    now, day = time.time(), 86400
+    rows = {"https://api.gbif.org/v1/species/1": 31, "https://api.gbif.org/v1/species/2": 29, "https://api.inaturalist.org/v1/taxa?q=a": 31,
+            "https://api.gbif.org/v1/occurrence/search?a": 200, "https://api.gbif.org/v1/occurrence/search?b": 366, "facts:place:1,2": 300}
+    w.db.executemany("INSERT INTO http_cache VALUES (?, '{}', ?)", [(u, now - d * day) for u, d in rows.items()])
+    w.db.executemany("INSERT INTO taxon_range VALUES (?, '{}', ?)", [(1, now - 31 * day), (2, now - 29 * day)])
+    w.db.commit()
+    assert w.clean_cache() == 4 and w.clean_cache() is None
+    assert {r[0] for r in w.db.execute("SELECT url FROM http_cache")} == {"https://api.gbif.org/v1/species/2", "https://api.gbif.org/v1/occurrence/search?a", "facts:place:1,2"}
+    assert [r[0] for r in w.db.execute("SELECT gbif_key FROM taxon_range")] == [2]

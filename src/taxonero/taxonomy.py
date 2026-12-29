@@ -77,6 +77,9 @@ AREA_INTERVAL = 1.0   # s between two area searches: heavy for GBIF, which refus
 FOSSILS_URL = (f"{GBIF}/occurrence/search?limit=0&basisOfRecord=FOSSIL_SPECIMEN&facet=speciesKey"
                "&facetLimit=1200000&facetMincount=1")   # 1,200,000: the most GBIF allows for one facet
 FOSSILS_TTL = 365 * 86400
+# Longest time an answer is kept, all requests together, and requests kept 30 days at most (see forget_old).
+CACHE_MAX = 365 * 86400
+CACHE_30_DAYS = ("https://api.gbif.org/v1/species/", "https://www.wikidata.org/", "https://api.inaturalist.org/")
 AREAS_IN_MEMORY = 8   # areas kept decoded (5 to 10 MB of memory each); photos come by date, often from the same area
 
 
@@ -180,6 +183,15 @@ class Taxonomy:
         self.db.execute("INSERT OR REPLACE INTO http_cache VALUES (?, ?, ?)", (key, json.dumps(body), time.time()))
         self.db.commit()
         return body
+
+    def forget_old(self) -> int:
+        """Answers nobody can read any more: no request keeps one longer than CACHE_MAX, nor those of CACHE_30_DAYS longer
+        than 30 days. No commit."""
+        now = time.time()
+        n = self.db.execute("DELETE FROM http_cache WHERE fetched < ?", (now - CACHE_MAX,)).rowcount
+        for start in CACHE_30_DAYS:
+            n += self.db.execute("DELETE FROM http_cache WHERE fetched < ? AND substr(url, 1, ?) = ?", (now - 30 * 86400, len(start), start)).rowcount
+        return n
 
     def _throttle(self) -> None:
         """Wait for its turn: at most one request leaving every min_interval s, across all threads."""
