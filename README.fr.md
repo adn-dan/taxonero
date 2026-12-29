@@ -41,8 +41,8 @@ plusieurs à la fois. **Tes photos ne sont jamais modifiées.**
   d'Immich, analyse, tags et mise à jour des données locales, avec progression.
 - Analyse en deux phases qui tournent en même temps, chacune avec sa barre : la partie IA (détection,
   identification) parcourt la file à pleine vitesse du GPU pendant que la vérification géographique (GBIF)
-  suit sur ses résultats. La présence autour d'un point coûte une requête GBIF par zone de 1° pour toutes
-  les espèces à la fois (gardée 180 jours), et non une par candidat.
+  suit sur ses résultats. La présence autour d'un point est demandée à GBIF pour tous les candidats
+  d'une photo à la fois, et gardée 180 jours par zone de 1°.
 - Dashboard au style d'Immich (mêmes couleurs, police, barre latérale) : page Photos avec onglets d'état
   (à relire, validées auto, validées par moi, rejetées, sans détection) et menu Groupes (animaux, plantes,
   champignons, chacun avec ses groupes : oiseaux, mammifères…, plusieurs à la fois), et visionneuse plein écran
@@ -621,8 +621,8 @@ l'environnement. Les principales :
   puis convertie en `data/gbif-backbone.sqlite` (~1,5 Go, une dizaine de minutes ; prévoir ~2,5 Go libres
   pendant la conversion). Ensuite, la correspondance des noms et les fiches (rang, lignée) ne passent plus
   par le réseau : sur le banc d'essai à cache vide, 34 requêtes par photo au lieu de 55, deux fois plus
-  rapide. Restent en ligne : la présence autour du point (une requête par zone de 1° pour toutes les
-  espèces), les fossiles (une liste mondiale des espèces à fossiles, une fois par an), les noms communs et
+  rapide. Restent en ligne : la présence autour du point et les fossiles (quelques requêtes pour tous les
+  candidats d'une photo), les noms communs et
   l'UICN (une fois par taxon), les cartes. L'état s'affiche dans **Paramètres > Modèles d'IA**. Si l'API passe
   à une nouvelle version de la taxonomie, la copie est refaite au démarrage suivant.
 - `NAMES_LANG` : langue de départ des tags et descriptions, changée ensuite dans **Paramètres > Général**

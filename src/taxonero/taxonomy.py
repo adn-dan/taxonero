@@ -61,26 +61,21 @@ ISO3 = {"fr": "fra", "en": "eng", "de": "deu", "es": "spa", "it": "ita", "nl": "
 
 
 OUTAGE_S = 60   # s without querying a service found to be down (Taxonomy.fail_fast)
-# Presence around a point, all taxa at once: one GBIF occurrence search per area with facets (number of
-# observations per species, genus… key), instead of one request per candidate and per area. Same counts as a
-# taxonKey search (checked on Parus major: 144,549 both ways). Rank of the taxon -> facet field of the response.
-AREA_FACETS = {"SPECIES": "SPECIES_KEY", "GENUS": "GENUS_KEY", "FAMILY": "FAMILY_KEY", "ORDER": "ORDER_KEY",
-               "CLASS": "CLASS_KEY", "PHYLUM": "PHYLUM_KEY", "KINGDOM": "KINGDOM_KEY"}
-AREA_LIMIT = 500_000   # values per facet; a facet that reaches it is incomplete and is not used (per-taxon search)
-AREA_TTL = 180 * 86400
-# Grouped search refused for load (429, GBIF limits heavy searches when its servers are busy): per-taxon searches
-# (same counts, small requests that still pass) for this long, then the grouped search is tried again.
-GROUPED_COOLDOWN = 600
-AREA_INTERVAL = 1.0   # s between two area searches: heavy for GBIF, which refuses them first (429) when they come in bursts
-# Species with fossils worldwide (fossil test): one faceted search, ~160,000 species and ~5 MB, kept a year. A species
-# absent from it has no fossil; for one present, its field observations around the photo usually settle the test.
-FOSSILS_URL = (f"{GBIF}/occurrence/search?limit=0&basisOfRecord=FOSSIL_SPECIMEN&facet=speciesKey"
-               "&facetLimit=1200000&facetMincount=1")   # 1,200,000: the most GBIF allows for one facet
-FOSSILS_TTL = 365 * 86400
+# Occurrences of several taxa in one search (_count_together): a taxonKey filter on them all, and a facet that counts each.
+# Same counts as a search per taxon. Rank of the taxa -> facet field of the response.
+# Never the list of every taxon of an area: GBIF cuts a facet at 1,000 values without saying so, whatever facetLimit asks
+# (seen in December 2026), and a common species missing from it was taken for absent.
+FACETS = {"SPECIES": "SPECIES_KEY", "GENUS": "GENUS_KEY", "FAMILY": "FAMILY_KEY", "ORDER": "ORDER_KEY",
+          "CLASS": "CLASS_KEY", "PHYLUM": "PHYLUM_KEY", "KINGDOM": "KINGDOM_KEY"}
+FACET_LIMIT = 1000
+TOGETHER = 50   # taxa per search: far below FACET_LIMIT, and a URL of reasonable length
+# Search of several taxa refused for load (429): one search per taxon for this long, then together again.
+TOGETHER_COOLDOWN = 600
 # Longest time an answer is kept, all requests together, and requests kept 30 days at most (see forget_old).
 CACHE_MAX = 365 * 86400
 CACHE_30_DAYS = ("https://api.gbif.org/v1/species/", "https://www.wikidata.org/", "https://api.inaturalist.org/")
-AREAS_IN_MEMORY = 8   # areas kept decoded (5 to 10 MB of memory each); photos come by date, often from the same area
+# Lists of every taxon of an area and of every species with fossils, kept by 0.7.1 and earlier: cut, never read again.
+CUT_LISTS = f"{GBIF}/occurrence/search?*facet=speciesKey*facetMincount=1*"
 
 
 def retry_delay(r: httpx.Response, attempt: int) -> float:
@@ -136,13 +131,7 @@ class Taxonomy:
         # Simultaneous prefetch requests: GBIF often takes nearly a second to answer, the throughput stays
         # capped by min_interval.
         self.workers = 4
-        self._areas: dict[str, dict] = {}   # decoded areas (see _area), most recent last
-        self._areas_lock = threading.Lock()   # the dashboard shares one Taxonomy between its threads
-        self._area_rate = threading.Lock()    # area searches one at a time, AREA_INTERVAL apart
-        self._last_area = 0.0
-        self._refused: set[str] = set()   # area or fossil list refused by GBIF (4xx): per-taxon searches instead
-        self._busy: dict[str, float] = {}   # area or fossil list refused for load (429): per-taxon until then
-        self._fossils: dict[str, int] | None = None   # species with fossils (see _fossil_list)
+        self._alone_until = 0.0   # one search per taxon until then (_count_together refused)
         db.execute("CREATE TABLE IF NOT EXISTS http_cache (url TEXT PRIMARY KEY, body TEXT, fetched REAL)")
 
     @property
@@ -188,7 +177,7 @@ class Taxonomy:
         """Answers nobody can read any more: no request keeps one longer than CACHE_MAX, nor those of CACHE_30_DAYS longer
         than 30 days. No commit."""
         now = time.time()
-        n = self.db.execute("DELETE FROM http_cache WHERE fetched < ?", (now - CACHE_MAX,)).rowcount
+        n = self.db.execute("DELETE FROM http_cache WHERE fetched < ? OR url GLOB ?", (now - CACHE_MAX, CUT_LISTS.replace("?", "[?]", 1))).rowcount
         for start in CACHE_30_DAYS:
             n += self.db.execute("DELETE FROM http_cache WHERE fetched < ? AND substr(url, 1, ?) = ?", (now - 30 * 86400, len(start), start)).rowcount
         return n
@@ -293,89 +282,6 @@ class Taxonomy:
         return f"{GBIF}/occurrence/search", q, 180 * 86400
 
     @staticmethod
-    def _area_req(lat: float, lon: float, radius_deg: float) -> str:
-        """Faceted search of an area: same square, same filters as _near_req, every taxon counted."""
-        lat, lon = float(round(lat)), float(round(lon))
-        q = {"limit": 0, "occurrenceStatus": "PRESENT",
-             "basisOfRecord": ["HUMAN_OBSERVATION", "MACHINE_OBSERVATION", "OBSERVATION"],
-             **Taxonomy.square(lat, lon, radius_deg),
-             "facet": [f.lower().replace("_key", "Key") for f in AREA_FACETS.values()],
-             "facetLimit": AREA_LIMIT, "facetMincount": 1}
-        return str(httpx.URL(f"{GBIF}/occurrence/search", params=q))
-
-    def _area(self, lat: float, lon: float, radius_deg: float, fetch: bool = True) -> dict | None:
-        """{facet field: {key: observations}} for the area (cached AREA_TTL, compact form), None if unknown and
-        fetch is False. A facet that reached AREA_LIMIT is left out: its counts would be incomplete."""
-        key = self._area_req(lat, lon, radius_deg)
-        with self._areas_lock:
-            if key in self._areas:
-                self._areas[key] = self._areas.pop(key)   # most recent last
-                return self._areas[key]
-        row = self.db.execute("SELECT body, fetched FROM http_cache WHERE url = ?", (key,)).fetchone()
-        if row and time.time() - row[1] < AREA_TTL:
-            return self._keep_area(key, json.loads(row[0]))
-        if not fetch or "area" in self._refused:
-            return None
-        body = self._refusal_safe("area", key)
-        return None if not body or "area" in self._refused else self._store_area(key, body)
-
-    def _refusal_safe(self, what: str, url: str) -> dict:
-        """GET of a grouped search (area, fossil list), one at a time and AREA_INTERVAL apart (heavy searches). A
-        permanent refusal (4xx other than 429, for instance after a change of the GBIF API) must not make every photo
-        fail: noted, and the per-taxon searches take over."""
-        if time.monotonic() < self._busy.get(what, 0):
-            return {}
-        try:
-            with self._area_rate:
-                wait = AREA_INTERVAL - (time.monotonic() - self._last_area)
-                if wait > 0:
-                    time.sleep(wait)
-                try:
-                    return self._fetch(url, retries=2)
-                finally:
-                    self._last_area = time.monotonic()
-        except httpx.HTTPStatusError as e:
-            if e.response.status_code == 429:   # load: per-taxon searches for a while, then the grouped one again
-                log.info("GBIF busy for the %s search: per-taxon searches for %d min", what, GROUPED_COOLDOWN // 60)
-                self._busy[what] = time.monotonic() + GROUPED_COOLDOWN
-                return {}
-            if 400 <= e.response.status_code < 500:
-                log.warning("GBIF refuses the %s search (%d): per-taxon searches instead", what, e.response.status_code)
-                self._refused.add(what)
-                return {}
-            raise
-
-    def _area_cached(self, key: str) -> bool:
-        row = self.db.execute("SELECT fetched FROM http_cache WHERE url = ?", (key,)).fetchone()
-        return key in self._areas or bool(row and time.time() - row[0] < AREA_TTL)
-
-    def _store_area(self, key: str, body: dict) -> dict:
-        """GBIF response -> compact form, cached in the database (call from the thread that owns it)."""
-        area = {f["field"]: {c["name"]: c["count"] for c in f.get("counts", [])}
-                for f in body.get("facets") or [] if len(f.get("counts", [])) < AREA_LIMIT}
-        self.db.execute("INSERT OR REPLACE INTO http_cache VALUES (?, ?, ?)", (key, json.dumps(area, separators=(",", ":")), time.time()))
-        self.db.commit()
-        return self._keep_area(key, area)
-
-    def _keep_area(self, key: str, area: dict) -> dict:
-        with self._areas_lock:
-            self._areas[key] = area
-            while len(self._areas) > AREAS_IN_MEMORY:
-                del self._areas[next(iter(self._areas))]
-        return area
-
-    def _area_count(self, gbif_key: int, lat: float, lon: float, radius_deg: float, fetch: bool = True) -> int | None:
-        """Observations of the taxon in the area from the faceted search; None if it cannot answer (rank without a
-        facet, such as a subspecies, or incomplete facet): the per-taxon search is then used."""
-        # Rank from the record, without network: local taxonomy, or cached by prefetch_candidates.
-        rank = (self._cached((f"{GBIF}/species/{gbif_key}", None, 30 * 86400)) or {}).get("rank")
-        field = AREA_FACETS.get(rank or "")
-        area = self._area(lat, lon, radius_deg, fetch) if field else None
-        if area is None or field not in area:
-            return None
-        return area[field].get(str(gbif_key), 0)
-
-    @staticmethod
     def _fossil_req(gbif_key: int, field: bool) -> tuple:
         basis = ["HUMAN_OBSERVATION", "MACHINE_OBSERVATION", "OBSERVATION"] if field else "FOSSIL_SPECIMEN"
         return f"{GBIF}/occurrence/search", {"taxonKey": gbif_key, "limit": 0, "basisOfRecord": basis}, 365 * 86400
@@ -386,6 +292,53 @@ class Taxonomy:
             return local
         row = self.db.execute("SELECT body, fetched FROM http_cache WHERE url = ?", (str(httpx.URL(url, params=params)),)).fetchone()
         return json.loads(row[0]) if row and time.time() - row[1] < ttl else None
+
+    def _count_together(self, keys: list[int], reqs: list) -> None:
+        """Cache the answers of the per-taxon searches reqs (functions key -> request) for all these taxa, one GBIF search
+        for those of the same rank. What it cannot answer is left to the per-taxon search: rank without a facet
+        (subspecies), taxon alone, refusal, or answer that does not add up."""
+        if time.monotonic() < self._alone_until:
+            return
+        jobs = []
+        for req in reqs:
+            ranks: dict[str, list[int]] = {}
+            for k in keys:
+                field = FACETS.get((self._cached((f"{GBIF}/species/{k}", None, 30 * 86400)) or {}).get("rank") or "")
+                if field and self._cached(req(k)) is None:
+                    ranks.setdefault(field, []).append(k)
+            for field, same in ranks.items():
+                for part in (same[i:i + TOGETHER] for i in range(0, len(same), TOGETHER)):
+                    if len(part) > 1:
+                        url, params, _ = req(part[0])
+                        q = params | {"taxonKey": part, "facet": field.lower().replace("_key", "Key"), "facetLimit": FACET_LIMIT, "facetMincount": 1}
+                        jobs.append((req, field, part, str(httpx.URL(url, params=q))))
+        if not jobs:
+            return
+        def get(job):
+            try:
+                return self._fetch(job[3], retries=2)
+            except httpx.HTTPStatusError as e:
+                code = e.response.status_code
+                if 400 <= code < 500:   # refused as such, for instance after a change of the GBIF API: not tried again
+                    self._alone_until = time.monotonic() + TOGETHER_COOLDOWN if code == 429 else float("inf")
+                    log.warning("GBIF refuses the search of several taxa (%d): one search per taxon instead", code)
+            except Exception:
+                pass   # left to the per-taxon search, which reports the error
+            return None
+        with ThreadPoolExecutor(min(self.workers, len(jobs))) as pool:
+            bodies = list(pool.map(get, jobs))
+        now, rows = time.time(), []
+        for (req, field, part, _), body in zip(jobs, bodies):
+            if not body:
+                continue
+            found = {c["name"]: c["count"] for f in body.get("facets") or [] if f.get("field") == field for c in f.get("counts", [])}
+            counts = {k: found.get(str(k), 0) for k in part}
+            # Taxa of the same rank share no observation: when the counts add up to the total, those not found have none.
+            # Otherwise (cut list, key GBIF files under another one), only those found are kept.
+            whole = sum(counts.values()) == body.get("count")
+            rows += [(str(httpx.URL(req(k)[0], params=req(k)[1])), json.dumps({"count": n}), now) for k, n in counts.items() if n or whole]
+        self.db.executemany("INSERT OR REPLACE INTO http_cache VALUES (?, ?, ?)", rows)
+        self.db.commit()
 
     def _prefetch(self, reqs: list[tuple]) -> None:
         """Cache the missing responses, several at the same time. Only the network goes through the
@@ -420,36 +373,18 @@ class Taxonomy:
         keys = list(dict.fromkeys(keys))
         geo = lat is not None and lon is not None
         self._prefetch([(f"{GBIF}/species/{k}", None, 30 * 86400) for k in keys])
-        if fossils:   # world list of the species with fossils (once a year), per-taxon search for the other ranks
-            try:
-                self._fossil_list()
-            except httpx.HTTPError:
-                pass   # left to the normal path, which makes it again and reports the error
-            self._prefetch([self._fossil_req(k, False) for k in keys if self._fossil_count(k, fetch=False) is None])
-        # Presence: the two areas of the point (one request each, shared by every candidate and every photo of the
-        # area), then the per-taxon search only for the taxa the areas cannot count.
-        old = []
-        if geo:
-            if any(AREA_FACETS.get((self._cached((f"{GBIF}/species/{k}", None, 30 * 86400)) or {}).get("rank") or "") for k in keys):
-                missing = [a for a in (self._area_req(lat, lon, r) for r in (5.0, 1.0)) if not self._area_cached(a)]
-
-                for key in missing if "area" not in self._refused else []:   # one at a time (_refusal_safe)
-                    try:
-                        body = self._refusal_safe("area", key)
-                    except Exception:   # left to the normal path, which makes it again and reports the error
-                        continue
-                    if body and "area" not in self._refused:
-                        self._store_area(key, body)
-            old = [k for k in keys if self._area_count(k, lat, lon, 5.0, fetch=False) is None]
-            self._prefetch([self._near_req(k, lat, lon, 5.0) for k in old])
-        def field_needed(k):   # fossils, and not enough field observations around the point to settle the test
-            n = self._fossil_count(k, fetch=False)
-            n = (self._cached(self._fossil_req(k, False)) or {}).get("count", 0) if n is None else n
-            region = self._area_count(k, lat, lon, 5.0, fetch=False) if geo else None
-            return n and (region is None or region * 5 < n)
-        self._prefetch([self._near_req(k, lat, lon, 1.0) for k in old
-                        if (self._cached(self._near_req(k, lat, lon, 5.0)) or {}).get("count")]
-                       + ([self._fossil_req(k, True) for k in keys if field_needed(k)] if fossils else []))
+        region, near = (lambda k: self._near_req(k, lat, lon, 5.0)), (lambda k: self._near_req(k, lat, lon, 1.0))
+        fossil, field = (lambda k: self._fossil_req(k, False)), (lambda k: self._fossil_req(k, True))
+        def count(req):
+            return (self._cached(req) or {}).get("count", 0)
+        def ask(keys, *reqs):   # together, then one by one what is still missing
+            self._count_together(keys, list(reqs))
+            self._prefetch([r(k) for r in reqs for k in keys])
+        ask(keys, *([region] if geo else []), *([fossil] if fossils else []))
+        if geo:   # nothing in the region, nothing nearby
+            ask([k for k in keys if count(region(k))], near)
+        if fossils:   # field observations around the point not enough to settle the test (fossil_only)
+            ask([k for k in keys if count(fossil(k)) > (count(region(k)) * 5 if geo else 0)], field)
 
     def _wd_search_req(self, key: int) -> tuple:
         return WIKIDATA, {"action": "query", "list": "search", "srsearch": f"haswbstatement:P846={key}",
@@ -595,58 +530,20 @@ class Taxonomy:
 
     def occurrences_near(self, gbif_key: int, lat: float, lon: float, radius_deg: float = 1.0) -> int:
         """Number of GBIF occurrences of the taxon in a ±radius_deg square around the point.
-        The centre is aligned on a 1° grid so that photos of the same area share the cache. From the faceted
-        search of the area when it can answer, otherwise a search for this taxon alone."""
-        n = self._area_count(gbif_key, lat, lon, radius_deg)
-        if n is not None:
-            return n
+        The centre is aligned on a 1° grid so that photos of the same area share the cache."""
         return int(self.get(*self._near_req(gbif_key, lat, lon, radius_deg)).get("count", 0))
-
-    def _fossil_list(self, fetch: bool = True) -> dict[str, int] | None:
-        """{species key: fossil records} for every species with fossils (cached FOSSILS_TTL); None if unknown and
-        fetch is False, or if GBIF returned an incomplete list (the per-taxon search is then used)."""
-        if self._fossils is None:
-            row = self.db.execute("SELECT body, fetched FROM http_cache WHERE url = ?", (FOSSILS_URL,)).fetchone()
-            if row and time.time() - row[1] < FOSSILS_TTL:
-                self._fossils = json.loads(row[0])
-            elif fetch and "fossils" not in self._refused:
-                body = self._refusal_safe("fossils", FOSSILS_URL)
-                if body and "fossils" not in self._refused:
-                    self._store_fossils(body)
-        return self._fossils if self._fossils is not None and "_incomplete" not in self._fossils else None
-
-    def _store_fossils(self, body: dict) -> None:
-        counts = ((body.get("facets") or [{}])[0]).get("counts", [])
-        if not counts:   # unexpected empty list: not kept (it would clear every species), per-taxon searches
-            self._fossils = {"_incomplete": 1}
-            return
-        self._fossils = {c["name"]: c["count"] for c in counts} if len(counts) < 1_200_000 else {"_incomplete": 1}
-        self.db.execute("INSERT OR REPLACE INTO http_cache VALUES (?, ?, ?)",
-                        (FOSSILS_URL, json.dumps(self._fossils, separators=(",", ":")), time.time()))
-        self.db.commit()
-
-    def _fossil_count(self, gbif_key: int, fetch: bool = True) -> int | None:
-        """Fossil records of a species from the world list (no request of its own); None for another rank."""
-        if (self._cached((f"{GBIF}/species/{gbif_key}", None, 30 * 86400)) or {}).get("rank") != "SPECIES":
-            return None
-        fossils = self._fossil_list(fetch)
-        return None if fossils is None else fossils.get(str(gbif_key), 0)
 
     def fossil_only(self, gbif_key: int, lat: float | None = None, lon: float | None = None) -> bool:
         """Species known mostly from fossils: more fossils than 5 times its field observations
         worldwide (Equus leidyi, Canis gregarius...). The "extinct" flag of GBIF profiles is
         not reliable (it marks the stone marten, for instance): occurrences are used instead.
-        Fossils from the world list; field observations from the area of the photo when they are enough to settle
-        it (worldwide ones are at least as many), otherwise a worldwide search for this taxon."""
-        fossils = self._fossil_count(gbif_key)
-        if fossils is None:
-            fossils = int(self.get(*self._fossil_req(gbif_key, False)).get("count", 0))
+        Field observations around the photo when they are enough to settle it (worldwide ones are at least as many),
+        otherwise a worldwide search."""
+        fossils = int(self.get(*self._fossil_req(gbif_key, False)).get("count", 0))
         if not fossils:
             return False
-        if lat is not None and lon is not None:
-            region = self._area_count(gbif_key, lat, lon, 5.0)
-            if region is not None and region * 5 >= fossils:
-                return False
+        if lat is not None and lon is not None and self.occurrences_near(gbif_key, lat, lon, 5.0) * 5 >= fossils:
+            return False
         return int(self.get(*self._fossil_req(gbif_key, True)).get("count", 0)) * 5 < fossils
 
     def geo(self, gbif_key: int, lat: float | None, lon: float | None) -> tuple[str, float]:

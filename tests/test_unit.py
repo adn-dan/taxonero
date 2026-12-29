@@ -2084,7 +2084,6 @@ def test_taxon_facts(tmp_path, monkeypatch):
             return {"entities": {"Q25485": {"claims": claims}}}
         raise AssertionError(url)
     monkeypatch.setattr(Taxonomy, "_fetch", fetch)
-    monkeypatch.setattr(Taxonomy, "_area_count", lambda self, *a, **k: None)   # per-taxon searches only
     bird = {"scientific_name": "Parus major", "rank": "species", "wikidata": "Q25485", "lineage": {"class": "Aves"}}
 
     f = facts.facts(tx, 1, bird, 44.2, 3.25)
@@ -2866,7 +2865,6 @@ def test_pause_while_models_load_frees_them(tmp_path, monkeypatch):
     assert not w.models_loaded                # loaded then removed right away
 
 
-
 def test_local_folder_metadata_found_with_windows_paths(tmp_path, monkeypatch):
     """On Windows, ExifTool returns SourceFile with / instead of \\: date, camera and GPS must still
     be attached to the photo (otherwise no sorting by date, no series, no geographic check)."""
@@ -2925,40 +2923,66 @@ def test_progress_of_tag_writing_and_folder_scan(tmp_path):
     src.close()
 
 
-def test_presence_from_one_faceted_search_per_area():
-    """Presence around a point: one faceted GBIF search per area answers every candidate (absent = 0), for every
-    photo of the area; a rank without a facet (subspecies) still uses the per-taxon search."""
-    import httpx
+def _gbif_occurrences(counts, rank=lambda key: "SPECIES", limit=1000, refuse=None):
+    """GBIF occurrence searches on counts {(taxon, "5" | "1" | "fossil" | "world"): n}, cut like the real ones: a facet has at
+    most limit values, whatever is asked. Returns (Taxonomy, searches received)."""
     from taxonero import store
-    from taxonero.taxonomy import Taxonomy
+    from taxonero.taxonomy import FACETS, Taxonomy
+    asked = []
 
-    class Http:
-        calls: list = []
-        def get(self, url, params=None):
-            u = httpx.URL(str(url))
-            Http.calls.append(u)
-            if u.path.startswith("/v1/species/"):
-                key = int(u.path.rsplit("/", 1)[1])
-                body = {"key": key, "rank": "SUBSPECIES" if key == 3 else "SPECIES"}
-            elif "facet" in u.params:
-                body = {"count": 99, "facets": [{"field": "SPECIES_KEY", "counts": [{"name": "1", "count": 50}]},
-                                                {"field": "GENUS_KEY", "counts": [{"name": "10", "count": 80}]}]}
-            else:
-                body = {"count": 7}
-            return httpx.Response(200, json=body, request=httpx.Request("GET", str(u)))
-
+    def answer(req):
+        p, path = req.url.params, req.url.path
+        if path.endswith("/species/match"):
+            return httpx.Response(200, json={"usageKey": int(p["name"].split()[1]), "matchType": "EXACT"})
+        if "/species/" in path:
+            key = int(path.rsplit("/", 1)[1])
+            return httpx.Response(200, json={"key": key, "rank": rank(key)})
+        asked.append(p)
+        if "facet" in p and refuse and refuse[0]:
+            return httpx.Response(refuse[0])
+        south, north = map(float, p.get("decimalLatitude", "0,0").split(","))
+        where = "fossil" if p["basisOfRecord"] == "FOSSIL_SPECIMEN" else {10: "5", 2: "1", 0: "world"}[round(north - south)]
+        found = {k: n for (k, w), n in counts.items() if w == where and str(k) in p.get_list("taxonKey")}
+        body = {"count": sum(found.values())}
+        if "facet" in p:
+            top = sorted(found.items(), key=lambda x: -x[1])[:min(limit, int(p["facetLimit"]))]
+            body["facets"] = [{"field": FACETS["SPECIES"], "counts": [{"name": str(k), "count": n} for k, n in top]}]
+        return httpx.Response(200, json=body)
     tx = Taxonomy(store.connect(":memory:"))
-    tx.min_interval, tx.http = 0, Http()
-    for k in (1, 2, 3):
-        tx.get(f"https://api.gbif.org/v1/species/{k}")
-    Http.calls.clear()
-    assert tx.occurrences_near(1, 45.2, 5.1, 5.0) == 50
-    assert tx.occurrences_near(2, 45.0, 4.8, 5.0) == 0             # absent from the area: no request of its own
-    assert len(Http.calls) == 1 and "facet" in Http.calls[0].params
-    assert tx.occurrences_near(3, 45.0, 5.0, 5.0) == 7             # subspecies: per-taxon search
-    assert "taxonKey" in Http.calls[-1].params and len(Http.calls) == 2
-    tx._areas.clear()
-    assert tx.occurrences_near(1, 45.0, 5.0, 5.0) == 50 and len(Http.calls) == 2   # cached in the database
+    tx.min_interval, tx.http = 0, httpx.Client(transport=httpx.MockTransport(answer))
+    return tx, asked
+
+
+def test_presence_of_all_the_candidates_in_one_search():
+    """One search for the candidates of a photo, never the list of the species of the area (GBIF cuts it at 1,000 without
+    saying so: common local species were taken for absent). Absent ones cost no search of their own."""
+    tx, asked = _gbif_occurrences({(1, "5"): 4179, (1, "1"): 33, (2, "5"): 12, (3, "5"): 60, (3, "1"): 9},
+                                  rank=lambda k: "SUBSPECIES" if k == 3 else "SPECIES")
+    names = [(f"Aa {k}", None) for k in (1, 2, 3, 4)]
+    tx.prefetch_candidates(names, 46.07, 11.12)
+    together = [p.get_list("taxonKey") for p in asked if "facet" in p]
+    assert together == [["1", "2", "4"], ["1", "2"]]                        # region, then nearby for those present
+    assert [p["taxonKey"] for p in asked if "facet" not in p] == []         # a single one is left to the normal path
+    assert [tx.geo(k, 46.07, 11.12)[0] for k in (1, 2, 3, 4)] == ["green", "amber", "green", "red"]
+    assert [p["taxonKey"] for p in asked if "facet" not in p] == ["3", "3"] and len(asked) == 4
+    tx.prefetch_candidates(names, 45.8, 10.9)                               # same area: nothing more
+    assert tx.occurrences_near(4, 45.8, 10.9, 5.0) == 0 and len(asked) == 4
+
+
+def test_cut_answer_is_never_taken_for_an_absence():
+    """The counts do not add up to the total: what is missing from the list is searched on its own."""
+    tx, asked = _gbif_occurrences({(1, "5"): 900, (2, "5"): 114, (2, "1"): 114}, limit=1)
+    tx.prefetch_candidates([("Aa 1", None), ("Aa 2", None), ("Aa 3", None)], 46.0, 11.0)
+    assert [tx.occurrences_near(k, 46.0, 11.0, 5.0) for k in (1, 2, 3)] == [900, 114, 0]
+    assert tx.geo(2, 46.0, 11.0)[0] == "green"
+
+
+def test_lists_kept_by_the_versions_before_are_deleted():
+    tx, _ = _gbif_occurrences({})
+    old = "https://api.gbif.org/v1/occurrence/search?limit=0&decimalLatitude=45.00%2C47.00&facet=speciesKey&facet=genusKey&facetLimit=500000&facetMincount=1"
+    season = "https://api.gbif.org/v1/occurrence/search?taxonKey=1&limit=0&facet=month&facetLimit=12"
+    tx.db.executemany("INSERT INTO http_cache VALUES (?, '{}', ?)", [(old, time.time()), (season, time.time())])
+    assert tx.forget_old() == 1 and [r[0] for r in tx.db.execute("SELECT url FROM http_cache")] == [season]
 
 
 def test_two_phase_analysis_frees_the_models_before_the_geographic_check(tmp_path, monkeypatch):
@@ -3066,68 +3090,41 @@ def test_two_phase_analysis_frees_the_models_before_the_geographic_check(tmp_pat
     assert two.decide() == 1 and Clf.calls == calls and two.pending_analysis() == 0
 
 
-def test_fossil_test_from_the_world_list_and_the_area():
-    """Extinct species: fossils from one world list (no request per species); a living species with a few fossils
-    is settled by its field observations around the photo; only a species with fossils and almost no observation
-    nearby costs a worldwide search. Same verdicts as the per-taxon rule."""
-    import httpx
-    from taxonero import store
-    from taxonero.taxonomy import Taxonomy
-
-    class Http:
-        calls: list = []
-        def get(self, url, params=None):
-            u = httpx.URL(str(url))
-            Http.calls.append(u)
-            if u.path.startswith("/v1/species/"):
-                body = {"key": int(u.path.rsplit("/", 1)[1]), "rank": "SPECIES"}
-            elif u.params.get("basisOfRecord") == "FOSSIL_SPECIMEN" and "facet" in u.params:   # world list
-                body = {"facets": [{"field": "SPECIES_KEY", "counts": [{"name": "2", "count": 917}, {"name": "3", "count": 28}]}]}
-            elif "facet" in u.params:   # area: the fox (2) is common there, the goose (3) absent
-                body = {"facets": [{"field": "SPECIES_KEY", "counts": [{"name": "1", "count": 40}, {"name": "2", "count": 5000}]}]}
-            else:   # worldwide field observations of the goose
-                body = {"count": 0}
-            return httpx.Response(200, json=body, request=httpx.Request("GET", str(u)))
-
-    tx = Taxonomy(store.connect(":memory:"))
-    tx.min_interval, tx.http = 0, Http()
-    for k in (1, 2, 3):
-        tx.get(f"https://api.gbif.org/v1/species/{k}")
-    Http.calls.clear()
-    assert not tx.fossil_only(1, 45.0, 5.0)          # no fossil
-    assert not tx.fossil_only(2, 45.0, 5.0)          # 917 fossils, 5,000 observations nearby: living
-    assert len(Http.calls) == 2                      # the world list and the area, once
-    assert tx.fossil_only(3, 45.0, 5.0)              # 28 fossils, none observed: extinct
-    assert len(Http.calls) == 3 and "taxonKey" in Http.calls[-1].params
-    assert not tx.fossil_only(1) and len(Http.calls) == 3   # without a place: still no request for no fossil
+def test_fossil_test_of_all_the_candidates():
+    """Extinct species: a living species with a few fossils is settled by its field observations around the photo; only one
+    with fossils and almost no observation nearby needs those of the whole world."""
+    tx, asked = _gbif_occurrences({(1, "5"): 40, (1, "1"): 4, (2, "5"): 5000, (2, "1"): 50, (2, "fossil"): 917, (3, "fossil"): 28,
+                                   (4, "fossil"): 30, (4, "world"): 7000})
+    tx.prefetch_candidates([(f"Aa {k}", None) for k in (1, 2, 3, 4)], 45.0, 5.0, fossils=True)
+    n = len(asked)
+    assert n == 4 and all("facet" in p for p in asked)                       # region, fossils, nearby, world
+    assert asked[-1].get_list("taxonKey") == ["3", "4"]
+    assert [tx.fossil_only(k, 45.0, 5.0) for k in (1, 2, 3, 4)] == [False, False, True, False]
+    assert len(asked) == n
+    assert not tx.fossil_only(1) and len(asked) == n                         # without a place: no fossil, nothing more
 
 
-def test_grouped_searches_refused_by_gbif_fall_back_to_per_taxon():
-    """A permanent refusal of the area search or of the fossil list (4xx, e.g. after a change of the GBIF API) does
-    not make the photos fail: noted once, then the per-taxon searches answer as before."""
-    import httpx
-    from taxonero import store
-    from taxonero.taxonomy import Taxonomy
-
-    class Http:
-        calls: list = []
-        def get(self, url, params=None):
-            u = httpx.URL(str(url))
-            Http.calls.append(u)
-            if u.path.startswith("/v1/species/"):
-                return httpx.Response(200, json={"key": 1, "rank": "SPECIES"}, request=httpx.Request("GET", str(u)))
-            if "facet" in u.params:
-                return httpx.Response(400, text="Facets paging is only supported up to 1200000 elements", request=httpx.Request("GET", str(u)))
-            return httpx.Response(200, json={"count": 0 if u.params.get("basisOfRecord") == "FOSSIL_SPECIMEN" else 12},
-                                  request=httpx.Request("GET", str(u)))
-
-    tx = Taxonomy(store.connect(":memory:"))
-    tx.min_interval, tx.http = 0, Http()
-    tx.get("https://api.gbif.org/v1/species/1")
-    assert tx.occurrences_near(1, 45.0, 5.0, 5.0) == 12 and not tx.fossil_only(1, 45.0, 5.0)
-    n = len(Http.calls)
-    assert tx.occurrences_near(1, 46.0, 5.0, 5.0) == 12          # refusal remembered: no new grouped search
-    assert len(Http.calls) == n + 1 and "facet" not in Http.calls[-1].params
+@pytest.mark.parametrize("code", [400, 429])
+def test_search_of_several_taxa_refused_falls_back_to_one_each(monkeypatch, code):
+    """Same counts one by one, the analysis goes on. Not tried again: for good when GBIF does not accept it, for
+    TOGETHER_COOLDOWN when it is busy."""
+    monkeypatch.setattr("time.sleep", lambda s: None)
+    refuse = [code]
+    tx, asked = _gbif_occurrences({(1, "5"): 30, (1, "1"): 5, (2, "5"): 20}, refuse=refuse)
+    together = lambda: sum("facet" in p for p in asked)
+    names = [("Aa 1", None), ("Aa 2", None)]
+    tx.prefetch_candidates(names, 45.0, 5.0)
+    assert [tx.geo(k, 45.0, 5.0)[0] for k in (1, 2)] == ["green", "amber"]
+    n, refuse[0] = together(), None
+    tx.prefetch_candidates(names, 46.0, 5.0)
+    assert together() == n
+    if code == 429:
+        assert 0 < tx._alone_until - time.monotonic() <= 600
+        tx._alone_until = 0.0
+        tx.prefetch_candidates(names, 47.0, 5.0)
+        assert together() > n
+    else:
+        assert tx._alone_until == float("inf")
 
 
 def test_requeue_failed_drops_their_waiting_ai_results(tmp_path):
@@ -3351,40 +3348,6 @@ def test_sync_keeps_no_write_transaction_open_while_calling_immich(tmp_path):
         other.commit()
         time.sleep(0.05)
     assert [x["value"] for x in im.assets["a"]["tags"]] == ["Nature/Aves/Paridae/Parus/Parus major"]
-
-
-def test_area_search_refused_for_load_falls_back_then_retries(monkeypatch):
-    """GBIF busy (429) on the heavy area search: the per-taxon searches answer (same counts, the analysis goes on),
-    the area is not asked again for GROUPED_COOLDOWN, then it is."""
-    import httpx
-    from taxonero import store
-    from taxonero.taxonomy import Taxonomy
-    monkeypatch.setattr("time.sleep", lambda s: None)
-    busy = [True]
-
-    class Http:
-        calls: list = []
-        def get(self, url, params=None):
-            u = httpx.URL(str(url))
-            Http.calls.append(u)
-            req = httpx.Request("GET", str(u))
-            if u.path.startswith("/v1/species/"):
-                return httpx.Response(200, json={"key": 1, "rank": "SPECIES"}, request=req)
-            if "facet" in u.params:
-                if busy[0]:
-                    return httpx.Response(429, request=req)
-                return httpx.Response(200, json={"facets": [{"field": "SPECIES_KEY", "counts": [{"name": "1", "count": 30}]}]}, request=req)
-            return httpx.Response(200, json={"count": 30}, request=req)
-
-    tx = Taxonomy(store.connect(":memory:"))
-    tx.min_interval, tx.http = 0, Http()
-    tx.get("https://api.gbif.org/v1/species/1")
-    assert tx.occurrences_near(1, 45.0, 5.0, 5.0) == 30                       # per-taxon answer
-    n = len(Http.calls)
-    assert tx.occurrences_near(1, 46.0, 5.0, 5.0) == 30 and len(Http.calls) == n + 1   # no area attempt meanwhile
-    busy[0] = False
-    tx._busy["area"] = 0                                                       # cooldown over
-    assert tx.occurrences_near(1, 47.0, 5.0, 5.0) == 30 and "facet" in Http.calls[-1].params
 
 
 def test_window_icon_is_an_ico_on_windows():
@@ -4120,7 +4083,6 @@ def test_source_down_during_a_cycle_is_one_line(tmp_path, monkeypatch, caplog):
     lines = [r for r in caplog.records if r.name == "taxonero.worker"]
     assert "retried at the next cycle: RemoteProtocolError" in lines[0].getMessage() and lines[0].exc_info is None
     assert lines[1].getMessage() == "cycle failed" and lines[1].exc_info               # a bug: traceback kept
-
 
 
 def test_page_served_in_the_language_displayed():

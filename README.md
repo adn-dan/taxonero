@@ -41,8 +41,8 @@ never modified.**
   analyzes them, writes tags and refreshes local data, with a progress bar.
 - Analysis in two phases running at the same time, each with its own progress bar: the AI part (detection,
   identification) goes through the queue at full GPU speed while the geographic check (GBIF) follows on its
-  results. Presence around a point costs one GBIF request per 1° area for all species at once (cached 180 days), not
-  one per candidate.
+  results. Presence around a point is asked to GBIF for all the candidates of a photo at once, and kept 180 days per
+  1° area.
 - Dashboard styled like Immich (same colors, font, sidebar): Photos page with status tabs (to review,
   auto-confirmed, confirmed by me, rejected, no detection) and a Groups menu (animals, plants, fungi, each with
   its groups: birds, mammals…, several at once), and a keyboard-driven full-screen viewer;
@@ -586,8 +586,7 @@ The main ones:
   then converted into `data/gbif-backbone.sqlite` (~1.5 GB, about ten minutes; keep ~2.5 GB free during the
   conversion). From then on, name matching and taxon records (rank, lineage) no longer go over the network:
   on the benchmark with an empty cache, 34 requests per photo instead of 55, twice as fast. Still online:
-  presence around the point (one request per 1° area for all species), fossils (one world list of the species
-  with fossils, once a year), common names and IUCN status (once per taxon), maps.
+  presence around the point and fossils (a few requests for all the candidates of a photo), common names and IUCN status (once per taxon), maps.
   The status is shown in **Settings > AI models**. If the API moves to a new taxonomy version, the copy is
   rebuilt at the next start.
 - `CLASSIFIER_MODEL` (default `bioclip-2`): identification model, or `bioclip-2.5-huge` (see
