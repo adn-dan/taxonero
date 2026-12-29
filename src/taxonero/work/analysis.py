@@ -39,10 +39,9 @@ def requeue(db: sqlite3.Connection, scope: str, classifier: str = classifiers.DE
     where, args = {"failed": ("fail_count >= ?", (MAX_FAILURES,)),
                    "outdated": ("analyzed_at IS NOT NULL AND analyzer IS NOT ?", (classifiers.get(classifier).analyzer_id,)),
                    "all": ("1", ())}[scope]
-    # AI results still waiting for the geographic check: made again too (other model version, or failed). Before
-    # the update, which resets fail_count.
-    db.execute(f"DELETE FROM inferred WHERE asset_id IN (SELECT asset_id FROM asset WHERE {where})" if scope == "failed"
-               else "DELETE FROM inferred", args if scope == "failed" else ())
+    # AI results of these photos still waiting for the geographic check: made again too. Those of the other photos stay (made
+    # by another model, decide() leaves them out). Before the update, which resets fail_count.
+    db.execute(f"DELETE FROM inferred WHERE asset_id IN (SELECT asset_id FROM asset WHERE {where})", args)
     n = db.execute(f"UPDATE asset SET analyzed_at = NULL, fail_count = 0, last_error = NULL WHERE {where}", args).rowcount
     db.commit()
     return n

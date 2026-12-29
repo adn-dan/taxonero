@@ -5931,3 +5931,16 @@ def test_new_taxonomy_waits_for_the_next_start_when_the_old_one_is_open(tmp_path
     assert len(asked) == 1 and states[-1] == ("ready", "2023-08-28") and backbone.local_version(out) == "2023-08-28"
     _local_worker(tmp_path)
     assert backbone.local_version(out) == "2026-12-01" and not new.exists()
+
+
+def test_outdated_requeue_keeps_the_results_of_the_other_photos(tmp_path):
+    from taxonero import classifiers
+    from taxonero.work.analysis import requeue
+    s, w, _ = _photo_app(tmp_path)
+    old, waiting = [r[0] for r in w.db.execute("SELECT asset_id FROM asset ORDER BY asset_id")]
+    w.db.execute("UPDATE asset SET analyzed_at = 1, analyzer = 'older' WHERE asset_id = ?", (old,))
+    w.db.executemany("INSERT INTO inferred VALUES (?, x'00', 0)", [(old,), (waiting,)])
+    w.db.commit()
+    left = lambda: [r[0] for r in w.db.execute("SELECT asset_id FROM inferred")]
+    assert requeue(w.db, "outdated", classifiers.DEFAULT) == 1 and left() == [waiting]
+    assert requeue(w.db, "all") == 2 and left() == []
