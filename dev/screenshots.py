@@ -7,6 +7,7 @@ Needs Playwright with Firefox.
     PYTHONPATH=src python dev/screenshots.py
 """
 
+import json
 import os
 import shutil
 import sqlite3
@@ -18,7 +19,7 @@ from pathlib import Path
 ROOT = Path(__file__).parent.parent
 OUT = ROOT / "docs" / "screenshots"
 OWN = ROOT / "data" / "dev" / "captures"
-VIEWER, SPECIES = "Capra ibex", "Psittacula krameri"   # photo awaiting review shown in the viewer, species whose page is shown
+VIEWER, SPECIES = "Erinaceus europaeus", "Psittacula krameri"   # photo awaiting review shown in the viewer, species whose page is shown
 
 
 def copy(src: Path, folder: Path) -> Path:
@@ -30,6 +31,18 @@ def copy(src: Path, folder: Path) -> Path:
             a.close()
             b.close()
     return folder
+
+
+def only_named(data: Path, lang: str) -> None:
+    """Takes away the photos of the species without a common name in this language: the application shows the English one."""
+    db = sqlite3.connect(data / "taxonero.sqlite")
+    named = {k for k, t in db.execute("SELECT gbif_key, data FROM taxon") if json.loads(t)["vernacular"].get(lang)}
+    for asset, key in db.execute("SELECT asset_id, taxon_key FROM detection").fetchall():
+        if key not in named:
+            db.execute("DELETE FROM detection WHERE asset_id = ?", (asset,))
+            db.execute("DELETE FROM asset WHERE asset_id = ?", (asset,))
+    db.commit()
+    db.close()
 
 
 def serve(data: Path, **env):
@@ -75,7 +88,7 @@ def shots(browser, base: str, lang: str):
     return page, shot
 
 
-def own_photos(browser, base: str, lang: str) -> None:
+def own_photos(browser, base: str, lang: str, refs: set) -> None:
     page, shot = shots(browser, base, lang)
     page.goto(base + "#photos")
     page.click("#pfilters [data-f=all]")
@@ -87,6 +100,15 @@ def own_photos(browser, base: str, lang: str) -> None:
     page.evaluate(f"openViewer(P.assets, {i})")
     page.wait_for_selector("#viewer.on .cand")
     shot("viewer")
+    page.click(".cand >> nth=0")
+    page.wait_for_selector("#compare.on .cmpimg.on", timeout=30000)
+    page.wait_for_function("document.querySelectorAll('#compare .cmpimg').length > 8 && document.querySelector('#cmp-big img')?.naturalWidth", timeout=40000)
+    shot("compare")
+    refs.update(page.evaluate("""[...document.querySelectorAll('#compare .cmpimg')].filter(b => b.getBoundingClientRect().top < innerHeight)
+      .map(b => `${b.title} (${b.querySelector('img').alt})`)"""))
+    page.keyboard.press("Escape")
+    page.click("#viewer button:has-text('" + {"fr": "Valider", "en": "Confirm"}[lang] + "')")   # for the next pages, on the copy
+    page.wait_for_timeout(1500)
     page.keyboard.press("Escape")
     page.goto(base + "#species")
     page.wait_for_selector("#v-species .frow")
@@ -112,10 +134,17 @@ def main() -> None:
     try:
         with sync_playwright() as p:
             browser = p.firefox.launch()
-            base, server = serve(copy(OWN / "data", tmp / "data"), SOURCE="local", PHOTOS_DIR=str(OWN / "photos"))
+            refs: set[str] = set()
             for lang in ("en", "fr"):
-                own_photos(browser, base, lang)
-            server.should_exit = True
+                data = copy(OWN / "data", tmp / lang)
+                only_named(data, lang)
+                base, server = serve(data, SOURCE="local", PHOTOS_DIR=str(OWN / "photos"))
+                own_photos(browser, base, lang, refs)
+                server.should_exit = True
+            credits = OUT / "CREDITS.md"
+            head = credits.read_text(encoding="utf-8").split("\n## Reference photos")[0].rstrip()
+            credits.write_text(head + "\n\n## Reference photos of the comparison (compare.jpg)\n\nServed by [iNaturalist](https://www.inaturalist.org):\n\n"
+                               + "".join(f"- {a}\n" for a in sorted(refs)), encoding="utf-8")
             browser.close()
     finally:
         shutil.rmtree(tmp, ignore_errors=True)

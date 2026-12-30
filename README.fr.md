@@ -10,16 +10,20 @@ logiciel photo (darktable, Lightroom Classic, RawTherapee, RapidRAW, Apple Photo
 
 <table>
 <tr>
-<td width="50%"><a href="docs/screenshots/fr/viewer.jpg"><img src="docs/screenshots/fr/viewer.jpg" alt="Visionneuse : sujet, candidats et répartition"></a></td>
-<td width="50%"><a href="docs/screenshots/fr/species.jpg"><img src="docs/screenshots/fr/species.jpg" alt="Tes espèces, par groupe"></a></td>
+<td width="50%"><a href="docs/screenshots/fr/viewer.jpg"><img src="docs/screenshots/fr/viewer.jpg" alt="Visionneuse : sujet et candidats"></a></td>
+<td width="50%"><a href="docs/screenshots/fr/compare.jpg"><img src="docs/screenshots/fr/compare.jpg" alt="Comparaison avec des photos de référence"></a></td>
 </tr>
 <tr>
+<td width="50%"><a href="docs/screenshots/fr/species.jpg"><img src="docs/screenshots/fr/species.jpg" alt="Tes espèces, par groupe"></a></td>
 <td width="50%"><a href="docs/screenshots/fr/species-page.jpg"><img src="docs/screenshots/fr/species-page.jpg" alt="Page d'une espèce : carte et article"></a></td>
+</tr>
+<tr>
 <td width="50%"><a href="docs/screenshots/fr/tree.jpg"><img src="docs/screenshots/fr/tree.jpg" alt="Tes espèces dans l'arbre du vivant"></a></td>
+<td width="50%"><a href="docs/screenshots/fr/stats.jpg"><img src="docs/screenshots/fr/stats.jpg" alt="Statistiques"></a></td>
 </tr>
 </table>
 
-<sub>Photos des captures : © adn-dan, tous droits réservés ([crédits](docs/screenshots/CREDITS.md)).</sub>
+<sub>Photos des captures : © adn-dan, tous droits réservés, sauf les photos de référence d'iNaturalist ([crédits](docs/screenshots/CREDITS.md)).</sub>
 
 ## Ce que ça fait
 
