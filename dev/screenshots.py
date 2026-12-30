@@ -19,8 +19,8 @@ from pathlib import Path
 ROOT = Path(__file__).parent.parent
 OUT = ROOT / "docs" / "screenshots"
 OWN = ROOT / "data" / "dev" / "captures"
-# Photo awaiting review shown in the viewer, photo with several subjects, species whose page is shown
-VIEWER, SUBJECTS, SPECIES = "Erinaceus europaeus", "Cyprinus rubrofuscus", "Vulpes vulpes"
+# Photo awaiting review shown in the viewer, photo with several subjects, photo compared, species whose page is shown
+VIEWER, SUBJECTS, COMPARED, SPECIES = "Papilio xuthus", "Cyprinus rubrofuscus", "Erinaceus europaeus", "Vulpes vulpes"
 
 
 def copy(src: Path, folder: Path) -> Path:
@@ -34,9 +34,16 @@ def copy(src: Path, folder: Path) -> Path:
     return folder
 
 
+def has_name(data: Path, name: str, lang: str) -> bool:
+    db = sqlite3.connect(data / "taxonero.sqlite")
+    taxa = [json.loads(t) for (t,) in db.execute("SELECT data FROM taxon")]
+    db.close()
+    return any(t["scientific_name"] == name and t["vernacular"].get(lang) for t in taxa)
+
+
 def only_named(data: Path, lang: str) -> None:
     """Takes away the photos of the species without a common name in this language: the application shows the English one."""
-    db = sqlite3.connect(data / "taxonero.sqlite")
+    db = sqlite3.connect(data / "taxonero.sqlite", timeout=30)
     named = {k for k, t in db.execute("SELECT gbif_key, data FROM taxon") if json.loads(t)["vernacular"].get(lang)}
     for asset, key in db.execute("SELECT asset_id, taxon_key FROM detection").fetchall():
         if key not in named:
@@ -110,11 +117,13 @@ def shots(browser, base: str, lang: str):
 
 def own_photos(browser, base: str, data: Path, lang: str, refs: set) -> None:
     page, shot = shots(browser, base, lang)
-    page.goto(base + "#photos")
-    page.click("#pfilters [data-f=all]")
-    page.wait_for_selector("#pfilters [data-f=all].on")
-    page.wait_for_selector("#pgrid .tile img")
-    shot("photos")
+
+    def all_photos() -> None:
+        page.goto(base + "#photos")
+        page.reload()
+        page.click("#pfilters [data-f=all]")
+        page.wait_for_selector("#pfilters [data-f=all].on")
+        page.wait_for_selector("#pgrid .tile img")
 
     def open_pending(name: str) -> None:
         i, k = page.evaluate("""name => { const mine = d => d.status === 'pending' && d.candidates?.[0]?.name === name;
@@ -130,11 +139,22 @@ def own_photos(browser, base: str, data: Path, lang: str, refs: set) -> None:
         page.wait_for_timeout(1500)
         page.keyboard.press("Escape")
         page.wait_for_selector("#viewer:not(.on)", state="attached")
+    all_photos()
+    if not has_name(data, VIEWER, lang):   # as with the setting "scientific names only", rather than an English name
+        page.evaluate("STATE.status.names = { ...STATE.status.names, scientific: true }")
+    open_pending(VIEWER)
+    shot("viewer")
+    assert has_name(data, VIEWER, lang) or page.evaluate("STATE.status.names.scientific"), "setting lost before the screenshot"
+    confirm()
+    only_named(data, lang)
+    all_photos()
+    shot("photos")
     open_pending(SUBJECTS)
     shot("subjects")
     confirm()
-    open_pending(VIEWER)
-    shot("viewer")
+    open_pending(COMPARED)
+    page.wait_for_load_state("networkidle")
+    page.wait_for_timeout(2000)   # the comparison takes the picture of the viewer: not its blurred first version
     page.click(".cand >> nth=0")
     page.wait_for_selector("#compare.on .cmpimg.on", timeout=30000)
     page.wait_for_function("document.querySelectorAll('#compare .cmpimg').length > 8 && document.querySelector('#cmp-big img')?.naturalWidth", timeout=40000)
@@ -175,7 +195,6 @@ def main() -> None:
             refs: set[str] = set()
             for lang in ("en", "fr"):
                 data = copy(OWN / "data", tmp / lang)
-                only_named(data, lang)
                 base, server = serve(data, SOURCE="local", PHOTOS_DIR=str(OWN / "photos"))
                 own_photos(browser, base, data, lang, refs)
                 server.should_exit = True

@@ -8,18 +8,20 @@ Trouve et nomme la nature dans tes photos : oiseaux, mammifères, reptiles, amph
 plantes, champignons et lichens. Tout tourne sur ta machine, sur une bibliothèque [Immich](https://immich.app), un dossier ou un
 logiciel photo (darktable, Lightroom Classic, RawTherapee, RapidRAW, Apple Photos). **Tes images ne sont jamais modifiées.**
 
+<p align="center"><a href="docs/screenshots/fr/viewer.jpg"><img src="docs/screenshots/fr/viewer.jpg" alt="Visionneuse : sujet et candidats"></a></p>
+
 <table>
 <tr>
-<td width="50%"><a href="docs/screenshots/fr/viewer.jpg"><img src="docs/screenshots/fr/viewer.jpg" alt="Visionneuse : sujet et candidats"></a></td>
 <td width="50%"><a href="docs/screenshots/fr/compare.jpg"><img src="docs/screenshots/fr/compare.jpg" alt="Comparaison avec des photos de référence"></a></td>
-</tr>
-<tr>
 <td width="50%"><a href="docs/screenshots/fr/subjects.jpg"><img src="docs/screenshots/fr/subjects.jpg" alt="Plusieurs sujets sur une photo : une carpe et une tortue"></a></td>
-<td width="50%"><a href="docs/screenshots/fr/species.jpg"><img src="docs/screenshots/fr/species.jpg" alt="Tes espèces, par groupe"></a></td>
 </tr>
 <tr>
+<td width="50%"><a href="docs/screenshots/fr/species.jpg"><img src="docs/screenshots/fr/species.jpg" alt="Tes espèces, par groupe"></a></td>
 <td width="50%"><a href="docs/screenshots/fr/species-page.jpg"><img src="docs/screenshots/fr/species-page.jpg" alt="Page d'une espèce : carte et article"></a></td>
+</tr>
+<tr>
 <td width="50%"><a href="docs/screenshots/fr/tree.jpg"><img src="docs/screenshots/fr/tree.jpg" alt="Tes espèces dans l'arbre du vivant"></a></td>
+<td width="50%"><a href="docs/screenshots/fr/stats.jpg"><img src="docs/screenshots/fr/stats.jpg" alt="Statistiques"></a></td>
 </tr>
 </table>
 

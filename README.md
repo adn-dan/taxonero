@@ -8,18 +8,20 @@ Finds and names the wildlife in your photos: birds, mammals, reptiles, amphibian
 fungi and lichens. Everything runs on your own machine, on an [Immich](https://immich.app) library, a folder, or a
 photo application (darktable, Lightroom Classic, RawTherapee, RapidRAW, Apple Photos). **Your pictures are never modified.**
 
+<p align="center"><a href="docs/screenshots/en/viewer.jpg"><img src="docs/screenshots/en/viewer.jpg" alt="Viewer: subject and candidates"></a></p>
+
 <table>
 <tr>
-<td width="50%"><a href="docs/screenshots/en/viewer.jpg"><img src="docs/screenshots/en/viewer.jpg" alt="Viewer: subject and candidates"></a></td>
 <td width="50%"><a href="docs/screenshots/en/compare.jpg"><img src="docs/screenshots/en/compare.jpg" alt="Comparison with reference photos"></a></td>
-</tr>
-<tr>
 <td width="50%"><a href="docs/screenshots/en/subjects.jpg"><img src="docs/screenshots/en/subjects.jpg" alt="Several subjects in one photo: a koi and a turtle"></a></td>
-<td width="50%"><a href="docs/screenshots/en/species.jpg"><img src="docs/screenshots/en/species.jpg" alt="Your species, by group"></a></td>
 </tr>
 <tr>
+<td width="50%"><a href="docs/screenshots/en/species.jpg"><img src="docs/screenshots/en/species.jpg" alt="Your species, by group"></a></td>
 <td width="50%"><a href="docs/screenshots/en/species-page.jpg"><img src="docs/screenshots/en/species-page.jpg" alt="Species page: map and article"></a></td>
+</tr>
+<tr>
 <td width="50%"><a href="docs/screenshots/en/tree.jpg"><img src="docs/screenshots/en/tree.jpg" alt="Your species in the tree of life"></a></td>
+<td width="50%"><a href="docs/screenshots/en/stats.jpg"><img src="docs/screenshots/en/stats.jpg" alt="Statistics"></a></td>
 </tr>
 </table>
 
