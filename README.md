@@ -19,7 +19,7 @@ photo application (darktable, Lightroom Classic, RawTherapee, RapidRAW, Apple Ph
 </tr>
 </table>
 
-<sub>Photos: [authors and licenses](docs/screenshots/CREDITS.md).</sub>
+<sub>Photos in the screenshots: © adn-dan, all rights reserved ([credits](docs/screenshots/CREDITS.md)).</sub>
 
 ## What it does
 

@@ -19,7 +19,7 @@ logiciel photo (darktable, Lightroom Classic, RawTherapee, RapidRAW, Apple Photo
 </tr>
 </table>
 
-<sub>Photos : [auteurs et licences](docs/screenshots/CREDITS.md).</sub>
+<sub>Photos des captures : © adn-dan, tous droits réservés ([crédits](docs/screenshots/CREDITS.md)).</sub>
 
 ## Ce que ça fait
 

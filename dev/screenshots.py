@@ -1,13 +1,13 @@
-"""README screenshots (docs/screenshots) and their credits (docs/screenshots/CREDITS.md).
+"""README screenshots (docs/screenshots).
 
-Works on a copy of the dev database, from which photos without a known author or licence are removed (missing from
-dev/photos/truth.csv). Nothing is written to Immich. Needs the dev Immich running, and Playwright with Firefox.
+From a library of its own, data/dev/captures: photos/ analysed into data/, kept out of git (the photos are not published, only
+seen in the screenshots). Works on a copy of the databases. stats.jpg shows no photo and comes from the dev Immich: not retaken here.
+Needs Playwright with Firefox.
 
-    python dev/screenshots.py
+    PYTHONPATH=src python dev/screenshots.py
 """
 
-import csv
-import re
+import os
 import shutil
 import sqlite3
 import tempfile
@@ -17,26 +17,22 @@ from pathlib import Path
 
 ROOT = Path(__file__).parent.parent
 OUT = ROOT / "docs" / "screenshots"
-UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
-LICENSES = {"cc-by": ("CC BY 4.0", "https://creativecommons.org/licenses/by/4.0/"),
-            "cc0": ("CC0 1.0", "https://creativecommons.org/publicdomain/zero/1.0/")}
+OWN = ROOT / "data" / "dev" / "captures"
+VIEWER, SPECIES = "Capra ibex", "Psittacula krameri"   # photo awaiting review shown in the viewer, species whose page is shown
 
 
-def prepare(tmp: Path, truth: dict) -> None:
-    """Copy of the database, reduced to the credited photos."""
-    src, dst = sqlite3.connect(ROOT / "data" / "dev" / "taxonero.sqlite"), sqlite3.connect(tmp / "taxonero.sqlite")
-    src.backup(dst)
-    src.close()
-    gone = [r[0] for r in dst.execute("SELECT asset_id, file_name FROM asset") if r[1] not in truth]
-    for table in ("detection", "asset_sync", "image_quality", "written", "cover_choice", "asset"):
-        cols = [c[1] for c in dst.execute(f"PRAGMA table_info({table})")]
-        if "asset_id" in cols:
-            dst.executemany(f"DELETE FROM {table} WHERE asset_id = ?", [(a,) for a in gone])
-    dst.commit()
-    dst.close()
+def copy(src: Path, folder: Path) -> Path:
+    folder.mkdir()
+    for name in ("taxonero.sqlite", "local-source.sqlite"):   # the second one: index of the photo folder
+        if (src / name).exists():
+            a, b = sqlite3.connect(src / name), sqlite3.connect(folder / name)
+            a.backup(b)
+            a.close()
+            b.close()
+    return folder
 
 
-def serve(tmp: Path):
+def serve(data: Path, **env):
     import socket
 
     import uvicorn
@@ -44,12 +40,7 @@ def serve(tmp: Path):
     from taxonero.config import Settings
     from taxonero.web import create_app
     from taxonero.worker import Worker
-    import os
-    for line in (ROOT / "dev" / ".env.dev").read_text().splitlines():
-        if "=" in line and not line.startswith("#"):
-            k, v = line.split("=", 1)
-            os.environ[k] = v
-    os.environ.update(DATA_DIR=str(tmp), DASHBOARD_NO_AUTH="true")
+    os.environ.update(DATA_DIR=str(data), DASHBOARD_NO_AUTH="true", DRY_RUN="true", GBIF_LOCAL="false", **env)
     s = Settings()
     w = Worker(s)
     w.check()
@@ -63,125 +54,69 @@ def serve(tmp: Path):
     return f"http://127.0.0.1:{port}/", server
 
 
-VISIBLE = """() => { const ids = [];
-  document.querySelectorAll('img, [style*="background"]').forEach(el => { const r = el.getBoundingClientRect();
-    if (r.width < 8 || r.bottom < 0 || r.top > innerHeight || r.right < 0 || r.left > innerWidth || !el.checkVisibility()) return;
-    ids.push(el.src || el.getAttribute('style') || ''); });
-  return ids; }"""
-FIND = """P.assets.findIndex(a => a.lat != null && a.kind !== 'VIDEO' && a.detections?.some(d => d.status === 'pending'
-  && d.candidates?.filter(c => c.gbif_key).length > 2 && d.w * d.h > .15))"""
-
-
-def capture(base: str, browser, lang: str, used: dict, refs: dict) -> None:
+def shots(browser, base: str, lang: str):
     ctx = browser.new_context(viewport={"width": 1440, "height": 900}, locale={"fr": "fr-FR", "en": "en-US"}[lang], bypass_csp=True)
     page = ctx.new_page()
+
+    def hide_path(route) -> None:   # the folder of this computer is not published
+        res = route.fetch(timeout=60000)
+        route.fulfill(response=res, body=res.text().replace(str(OWN / "photos"), "/photos"))
+    page.route("**/api/status*", hide_path)
     (OUT / lang).mkdir(parents=True, exist_ok=True)
 
-    def shot(name: str, extra: tuple = ()) -> None:
+    def shot(name: str) -> None:
+        page.wait_for_load_state("networkidle")
+        page.wait_for_function("""[...document.images].every(i => !i.checkVisibility() || i.loading === 'lazy' && i.getBoundingClientRect().top > innerHeight
+          || i.complete && i.naturalWidth)""", timeout=40000)
         page.wait_for_timeout(1500)
-        page.screenshot(path=OUT / lang / f"{name}.jpg", type="jpeg", quality=82)
-        # Viewer and comparison cover the grid: only their photo is visible.
-        ids = set(extra) or {m for s in page.evaluate(VISIBLE) for m in UUID.findall(s)}
-        used.setdefault(name, set()).update(ids)
+        assert str(ROOT) not in page.inner_text("body"), "a path of this computer is visible"
+        page.screenshot(path=OUT / lang / f"{name}.jpg", type="jpeg", quality=85)
+    page.goto(base)
+    return page, shot
 
+
+def own_photos(browser, base: str, lang: str) -> None:
+    page, shot = shots(browser, base, lang)
     page.goto(base + "#photos")
-    page.wait_for_selector("#pfilters [data-f=all]")
     page.click("#pfilters [data-f=all]")
     page.wait_for_selector("#pfilters [data-f=all].on")
     page.wait_for_selector("#pgrid .tile img")
-    page.wait_for_load_state("networkidle")
     shot("photos")
-    i = page.evaluate(FIND)
-    assert i >= 0, "no geotagged photo awaiting review with three candidates"
+    i = page.evaluate("name => P.assets.findIndex(a => a.detections?.some(d => d.candidates?.[0]?.accepted_name === name || d.candidates?.[0]?.name === name))", VIEWER)
+    assert i >= 0, f"no photo of {VIEWER}"
     page.evaluate(f"openViewer(P.assets, {i})")
     page.wait_for_selector("#viewer.on .cand")
-    page.evaluate("V.sel = cur().detections.findIndex(d => d.status === 'pending' && d.candidates?.filter(c => c.gbif_key).length > 2); drawBoxes(); drawInfo()")
-    page.wait_for_load_state("networkidle")
-    aid = page.evaluate("cur().asset_id")
-    shot("viewer", (aid,))
-    page.click(".cand >> nth=0")
-    page.wait_for_selector("#compare.on .cmpimg.on", timeout=30000)
-    page.wait_for_function("document.querySelector('#cmp-big img')?.complete")
-    page.wait_for_load_state("networkidle")
-    shot("compare", (aid,))
-    if not refs:
-        refs.update(page.evaluate("""() => { const out = {};
-          document.querySelectorAll('#compare .cmpimg').forEach(b => { const r = b.getBoundingClientRect();
-            if (r.top < innerHeight) out[b.querySelector('img').src] = b.title; });
-          return out; }"""))
-    page.keyboard.press("Escape"); page.keyboard.press("Escape")
-    page.wait_for_selector("#viewer:not(.on)", state="attached")
+    shot("viewer")
+    page.keyboard.press("Escape")
     page.goto(base + "#species")
     page.wait_for_selector("#v-species .frow")
-    page.wait_for_load_state("networkidle")
     shot("species")
     page.click("#v-species [data-mode=tree]")
     page.wait_for_selector("#v-species .tnode")
-    page.wait_for_load_state("networkidle")
     shot("tree")
-    page.click("#v-species [data-mode=grid]")   # view kept by the browser: set it back as before
-    key =page.evaluate("SP.all.slice().sort((a, b) => b.n_photos - a.n_photos)[0]?.taxon_key ?? SP.all[0].taxon_key")
+    page.click("#v-species [data-mode=grid]")   # view kept by the browser
+    key = page.evaluate("name => SP.all.find(s => s.taxon?.scientific_name === name)?.taxon_key", SPECIES)
+    assert key, f"{SPECIES} is not among the confirmed species"
     page.goto(base + f"#species/{key}")
-    page.wait_for_selector(".leaflet-container", timeout=20000)
+    page.wait_for_selector(".leaflet-container:visible", timeout=20000)
     page.wait_for_load_state("networkidle")
-    page.add_style_tag(content=".wbody img, .wbody figure { display: none !important; }")   # images de l'article : licences propres
+    page.add_style_tag(content=".wbody img, .wbody figure { display: none !important; }")   # pictures of the article: licences of their own
     shot("species-page")
-    page.goto(base + "#stats")
-    page.wait_for_selector("#statsmap.leaflet-container", timeout=20000)
-    page.wait_for_load_state("networkidle")
-    shot("stats")
-    ctx.close()
-
-
-def credits(used: dict, refs: dict, truth: dict, names: dict) -> None:
-    lines = ["# Credits for the screenshots", "",
-             "The code license of this project does not cover the photographs visible in these screenshots. They stay",
-             "under the licenses below. They come from [iNaturalist](https://www.inaturalist.org) and were resized and",
-             "cropped by the interface; GPS and date metadata were added to the test copies. No endorsement by the authors is implied.", ""]
-    for shot, ids in used.items():
-        rows = sorted({names[a] for a in ids if a in names})
-        if not rows:
-            continue
-        lines += [f"## {shot}", "", "| Photo | Species | Author and license | Source |", "|---|---|---|---|"]
-        for f in rows:
-            t = truth[f]
-            name, url = LICENSES[t["license"]]
-            lines.append(f"| {f} | *{t['name']}* | {t['attribution']} · [{name}]({url}) | [observation]({t['source']}) |")
-        lines.append("")
-    if refs:
-        lines += ["## compare: reference photos", "",
-                  "Shown as served by iNaturalist, with the attribution given by iNaturalist:", ""]
-        lines += [f"- {a}" for a in sorted(set(refs.values()))]
-        lines.append("")
-    lines += ["## Other content", "",
-              "- Species names, taxonomy and range maps: [GBIF](https://www.gbif.org) (CC0 / CC BY depending on the dataset).",
-              "- Article excerpts: [Wikipedia](https://www.wikipedia.org) (CC BY-SA 4.0). Their images are left out of the screenshots.",
-              "- Base maps: as credited on each map.", ""]
-    (OUT / "CREDITS.md").write_text("\n".join(lines), encoding="utf-8")
+    page.unroute_all(behavior="ignoreErrors")
+    page.context.close()
 
 
 def main() -> None:
     from playwright.sync_api import sync_playwright
-    with open(ROOT / "dev" / "photos" / "truth.csv", newline="") as f:
-        truth = {r["file"]: r for r in csv.DictReader(f) if r.get("attribution") and r.get("license") in LICENSES}
     tmp = Path(tempfile.mkdtemp())
     try:
-        prepare(tmp, truth)
-        base, server = serve(tmp)
-        used, refs = {}, {}
         with sync_playwright() as p:
             browser = p.firefox.launch()
+            base, server = serve(copy(OWN / "data", tmp / "data"), SOURCE="local", PHOTOS_DIR=str(OWN / "photos"))
             for lang in ("en", "fr"):
-                capture(base, browser, lang, used, refs)
+                own_photos(browser, base, lang)
+            server.should_exit = True
             browser.close()
-        server.should_exit = True
-        db = sqlite3.connect(tmp / "taxonero.sqlite")
-        names = dict(db.execute("SELECT asset_id, file_name FROM asset"))
-        db.close()
-        unknown = {a for ids in used.values() for a in ids if a not in names}
-        if unknown:
-            raise SystemExit(f"visible images without credit: {unknown}")
-        credits(used, refs, truth, names)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
