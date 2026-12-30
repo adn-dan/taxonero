@@ -77,6 +77,9 @@ Une carte graphique est conseillée, pas obligatoire : compte environ 6 s par ph
 - Avec BioCLIP 2.5 Huge, le modèle en option, Taxonero utilise sa propre liste de 70 872 noms d'espèces supplémentaires, publiée sur
   Hugging Face : [adn-dan/taxonero-species](https://huggingface.co/datasets/adn-dan/taxonero-species).
 
+**Le nom** : Taxonero est la contraction de *taxon* et de *neuro*. En espagnol, où *-ero* désigne souvent un métier (*panadero*, le
+boulanger), cela évoque aussi celui qui s'occupe des taxons.
+
 Inspiré de [Specio](https://specio.life). Sans lien avec Immich.
 
 ## Licence

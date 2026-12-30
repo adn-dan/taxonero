@@ -76,6 +76,9 @@ A GPU is recommended, not required: count about 6 s per photo on a laptop CPU.
 - With BioCLIP 2.5 Huge, the optional model, Taxonero uses its own list of 70,872 additional species names, published on Hugging Face:
   [adn-dan/taxonero-species](https://huggingface.co/datasets/adn-dan/taxonero-species).
 
+**The name**: Taxonero is a contraction of *taxon* and *neuro*. In Spanish, where *-ero* often marks a trade (*panadero*, the baker), it also
+sounds like the person who takes care of the taxa.
+
 Inspired by [Specio](https://specio.life). Not affiliated with Immich.
 
 ## License
