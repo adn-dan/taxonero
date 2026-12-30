@@ -86,13 +86,13 @@ A small test runs at startup: if the card does not work, the analysis runs on th
 why. Models leave the GPU after 5 minutes without work (`MODELS_IDLE_MINUTES`). `MEM_LIMIT` caps the memory of the container
 (8 GB by default). Intel Macs are not supported.
 
-On a CPU, the plant and insect detector only runs when no animal is found, which is three times faster. Change it in
-**Settings > Analysis > Compute**.
+On a CPU or a slow graphics chip, the plant and insect detector only runs when no animal is found, which is two to three times
+faster. Change it in **Settings > Analysis > Compute**.
 
 **AMD graphics built into the processor**: AMD's library does not support most of them, and the analysis runs on the CPU. Present
 the chip as a close one in `.env`, then `docker compose up -d`: `HSA_OVERRIDE_GFX_VERSION=11.0.0` for gfx1103 (Radeon 740M, 780M),
-`10.3.0` for gfx1031 to gfx1036 (Radeon 680M). AMD does not officially support this. These small chips can be slower than the CPU:
-compare the time per photo, and keep `DEVICE=cpu` if it is lower.
+`10.3.0` for gfx1031 to gfx1036 (Radeon 680M). AMD does not officially support this. These small chips are not always faster
+than the CPU (Radeon 740M: 3.5 s per photo, 3.6 s on its CPU): compare, and set `DEVICE=cpu` if it does better.
 
 ## Test status
 

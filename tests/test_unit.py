@@ -573,8 +573,12 @@ def test_device_choice_reloads_models(tmp_path, monkeypatch):
     class Fake:
         def __init__(self, *a, device="cpu", **k):
             self.device = device
+
+        def detect_one(self, image):
+            return []
     monkeypatch.setattr(worker, "Classifier", Fake)
     monkeypatch.setattr(worker, "OpenVocabDetector", Fake)
+    monkeypatch.setattr(hardware, "OPEN_SECONDS", {})
     from taxonero import megadetector   # no ONNX: MegaDetector in PyTorch, without download here
     monkeypatch.setattr(megadetector, "weights", lambda *a, **k: tmp_path / "w.pt")
     monkeypatch.setattr(megadetector, "TorchDetector", lambda *a, **k: type("D", (), {"providers": ["PyTorch"]})())
@@ -586,6 +590,9 @@ def test_device_choice_reloads_models(tmp_path, monkeypatch):
     assert s.device == "auto" and w.analyzer.classifier.device == "cuda"   # GPU by default
     first = w.analyzer
     assert w.analyzer is first                                             # no useless reload
+    assert "cuda" in hardware.OPEN_SECONDS and first.open_mode == "always"  # timed at loading
+    hardware.OPEN_SECONDS["cuda"] = 4.4
+    assert w.analyzer.open_mode == w.models_info()["open_mode"] == "fallback"
     s.device = validate_overrides(s, {"device": "cpu"})["device"]
     assert w.analyzer is not first and w.analyzer.classifier.device == "cpu"
 
@@ -644,6 +651,29 @@ def test_open_mode_auto_depends_on_hardware():
     assert open_mode("auto", "cpu") == "fallback"
     assert open_mode("auto", "cuda") == "always"
     assert open_mode("always", "cpu") == "always"
+
+
+def test_open_mode_auto_is_fallback_on_a_slow_gpu(monkeypatch):
+    """Radeon 740M (issue 8): OWLv2 on every photo made the GPU twice as slow as the CPU. A choice made by hand is kept."""
+    from taxonero import hardware
+    clock, passes = [0.0], []
+
+    def detector(*seconds):
+        left = list(seconds)
+
+        def once():
+            passes.append(1)
+            clock[0] += left.pop(0)
+        return once
+    monkeypatch.setattr(hardware, "OPEN_SECONDS", {})
+    monkeypatch.setattr(hardware.time, "perf_counter", lambda: clock[0])
+    hardware.measure_open("cpu", detector())                  # never timed on the CPU
+    hardware.measure_open("cuda", detector(30, 4.6, 4.4))
+    assert hardware.OPEN_SECONDS == {"cuda": pytest.approx(4.4)}
+    assert hardware.open_mode("auto", "cuda") == "fallback" and hardware.open_mode("always", "cuda") == "always"
+    hardware.measure_open("cuda", detector())                 # once per run, not at every loading
+    hardware.measure_open("mps", detector(30, 0.2))           # slow first pass (kernels), fast card
+    assert hardware.open_mode("auto", "mps") == "always" and len(passes) == 5
 
 
 def test_open_detector_fallback_runs_only_without_animal():

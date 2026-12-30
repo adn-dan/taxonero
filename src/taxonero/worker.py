@@ -327,7 +327,7 @@ class Worker(BackupPart, SourcesPart, ScanPart, AnalysisPart, UprightPart):
     def analyzer(self) -> Analyzer:
         with self._analyzer_lock:
             device, why = hardware.resolve(self.s.device)
-            ov_mode, drop = hardware.open_mode(self.s.open_detector_mode, device), False
+            drop = False
             if self._analyzer is not None and self._device not in (None, device):
                 # GPU / CPU choice changed in Settings: models reloaded on the new device
                 # (the running analysis, if any, finishes on the old one).
@@ -338,7 +338,7 @@ class Worker(BackupPart, SourcesPart, ScanPart, AnalysisPart, UprightPart):
                 self._analyzer = None   # other identification model chosen
                 hardware.release(self._device)
             if self._analyzer is None:
-                log.info("compute: %s (%s), OWLv2 %s", hardware.WHY[why], device, ov_mode)
+                log.info("compute: %s (%s)", hardware.WHY[why], device)
                 hardware.full_precision()
                 self._device = device
                 with self._load_state:
@@ -349,7 +349,7 @@ class Worker(BackupPart, SourcesPart, ScanPart, AnalysisPart, UprightPart):
                     with self._load_state:
                         self._models_loading, drop = False, self._unload_after
             analyzer = self._analyzer
-            analyzer.open_mode = ov_mode   # no reload
+            analyzer.open_mode = hardware.open_mode(self.s.open_detector_mode, device)   # no reload
             self._models_used = time.monotonic()
             if drop:   # unload_models called meanwhile: whoever asked for them finishes with them, nothing keeps them after
                 self._analyzer = None
@@ -394,6 +394,7 @@ class Worker(BackupPart, SourcesPart, ScanPart, AnalysisPart, UprightPart):
         if self.s.open_detector:
             ov = OpenVocabDetector(self.s.open_detector_model, device=device,
                                    min_score=self.s.open_detector_min_score)
+            hardware.measure_open(device, lambda: ov.detect_one(Image.new("RGB", (960, 960))))
         analyzer = Analyzer(det, Classifier(device=device, model=self.s.classifier_model, data_dir=self.s.data_dir), self.tx, open_detector=ov)
         analyzer.drop = candidate_filter(self.s, self.tx)
         if self.s.classifier_model != classifiers.DEFAULT:

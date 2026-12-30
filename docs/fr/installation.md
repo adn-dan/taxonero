@@ -86,13 +86,14 @@ Un petit test est fait au démarrage : si la carte ne marche pas, l'analyse se f
 dit pourquoi. Les modèles quittent la carte après 5 minutes sans travail (`MODELS_IDLE_MINUTES`). `MEM_LIMIT` plafonne la
 mémoire du conteneur (8 Go par défaut). Les Mac Intel ne sont pas pris en charge.
 
-Sur processeur, le détecteur de plantes et d'insectes ne passe que si aucun animal n'est trouvé, ce qui est trois fois plus
-rapide. Ça se change dans **Paramètres > Analyse > Calcul**.
+Sur processeur ou sur une puce graphique lente, le détecteur de plantes et d'insectes ne passe que si aucun animal n'est trouvé,
+ce qui est deux à trois fois plus rapide. Ça se change dans **Paramètres > Analyse > Calcul**.
 
 **Puce graphique AMD intégrée au processeur** : la bibliothèque d'AMD n'en prend pas la plupart en charge, et l'analyse se fait sur
 le processeur. Fais passer la puce pour un modèle proche dans `.env`, puis `docker compose up -d` : `HSA_OVERRIDE_GFX_VERSION=11.0.0`
 pour gfx1103 (Radeon 740M, 780M), `10.3.0` pour gfx1031 à gfx1036 (Radeon 680M). AMD ne le prend pas officiellement en charge. Ces
-petites puces peuvent être plus lentes que le processeur : compare le temps par photo, et garde `DEVICE=cpu` s'il est plus bas.
+petites puces ne sont pas toujours plus rapides que le processeur (Radeon 740M : 3,5 s par photo, 3,6 s sur son processeur) :
+compare, et mets `DEVICE=cpu` s'il fait mieux.
 
 ## Ce qui a été testé
 

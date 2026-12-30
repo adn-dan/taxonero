@@ -11,6 +11,7 @@ Two engines run the models:
 import logging
 import subprocess
 import sys
+import time
 from functools import cache
 from importlib import metadata
 
@@ -177,9 +178,33 @@ def gpu_full(device: str) -> GpuFull:
 AUTO_OPEN_MODE = {"gpu": "always", "cpu": "fallback"}
 
 
+# A slow GPU (chip built into the processor) is treated as the CPU: on a Radeon 740M, OWLv2 on every photo took 7.9 s per
+# photo instead of 3.5 s, the time of its CPU (issue 8). Seconds of OWLv2 per photo, measured once per device and run.
+OPEN_SLOW = 1.5
+OPEN_SECONDS: dict[str, float] = {}
+
+
+def measure_open(device: str, detect_once) -> None:
+    """Times OWLv2 on this GPU. The first pass loads the kernels and does not count; the best of the next two does."""
+    if device == "cpu" or device in OPEN_SECONDS:
+        return
+    detect_once()
+    best = float("inf")
+    for _ in range(2):
+        start = time.perf_counter()
+        detect_once()
+        best = min(best, time.perf_counter() - start)
+        if best <= OPEN_SLOW:
+            break
+    OPEN_SECONDS[device] = best
+    log.info("OWLv2 on this GPU: %.2f s per photo%s", best, ", in auto mode used only as fallback" if best > OPEN_SLOW else "")
+
+
 def open_mode(wanted: str, device: str) -> str:
-    """OWLv2 mode actually applied: always | fallback."""
-    return AUTO_OPEN_MODE["cpu" if device == "cpu" else "gpu"] if wanted == "auto" else wanted
+    """OWLv2 mode actually applied: always | fallback. Until the models are loaded once, a GPU is taken for a fast one."""
+    if wanted != "auto":
+        return wanted
+    return AUTO_OPEN_MODE["cpu" if device == "cpu" or OPEN_SECONDS.get(device, 0) > OPEN_SLOW else "gpu"]
 
 
 # GPU out of memory during this run (pipeline.on_gpu_batch): each event halves the automatic batch size.
