@@ -19,7 +19,7 @@ from pathlib import Path
 ROOT = Path(__file__).parent.parent
 OUT = ROOT / "docs" / "screenshots"
 OWN = ROOT / "data" / "dev" / "captures"
-VIEWER, SPECIES = "Erinaceus europaeus", "Psittacula krameri"   # photo awaiting review shown in the viewer, species whose page is shown
+VIEWER, SPECIES = "Erinaceus europaeus", "Vulpes vulpes"   # photo awaiting review shown in the viewer, species whose page is shown
 
 
 def copy(src: Path, folder: Path) -> Path:
@@ -43,6 +43,25 @@ def only_named(data: Path, lang: str) -> None:
             db.execute("DELETE FROM asset WHERE asset_id = ?", (asset,))
     db.commit()
     db.close()
+
+
+def add_places(data: Path, key: int) -> str:
+    """Species page only: the photos of this species in the dev database (France) are added for their points on the map. The own
+    photo stays the cover; returns its id."""
+    db = sqlite3.connect((data / "taxonero.sqlite").as_uri(), uri=True, timeout=30)
+    own = db.execute("SELECT asset_id FROM detection WHERE taxon_key = ? AND status = 'confirmed'", (key,)).fetchone()[0]
+    db.execute("INSERT OR REPLACE INTO cover_choice VALUES (?, ?)", (key, own))
+    db.commit()
+    db.execute("ATTACH ? AS dev", (f"file:{ROOT / 'data' / 'dev' / 'taxonero.sqlite'}?mode=ro",))
+    ids = [r[0] for r in db.execute("SELECT DISTINCT a.asset_id FROM dev.asset a JOIN dev.detection d USING (asset_id) WHERE d.taxon_key = ? "
+                                    "AND d.status = 'confirmed' AND a.lat BETWEEN 41 AND 52 AND a.lon BETWEEN -6 AND 10", (key,))]
+    marks = ",".join("?" * len(ids))
+    for table, where in (("asset", ""), ("detection", f" AND taxon_key = {int(key)}")):
+        cols = ", ".join(c[1] for c in db.execute(f"PRAGMA dev.table_info({table})") if (table, c[1]) != ("detection", "id"))
+        db.execute(f"INSERT INTO main.{table} ({cols}) SELECT {cols} FROM dev.{table} WHERE asset_id IN ({marks}){where}", ids)
+    db.commit()
+    db.close()
+    return own
 
 
 def serve(data: Path, **env):
@@ -88,7 +107,7 @@ def shots(browser, base: str, lang: str):
     return page, shot
 
 
-def own_photos(browser, base: str, lang: str, refs: set) -> None:
+def own_photos(browser, base: str, data: Path, lang: str, refs: set) -> None:
     page, shot = shots(browser, base, lang)
     page.goto(base + "#photos")
     page.click("#pfilters [data-f=all]")
@@ -119,10 +138,15 @@ def own_photos(browser, base: str, lang: str, refs: set) -> None:
     page.click("#v-species [data-mode=grid]")   # view kept by the browser
     key = page.evaluate("name => SP.all.find(s => s.taxon?.scientific_name === name)?.taxon_key", SPECIES)
     assert key, f"{SPECIES} is not among the confirmed species"
+    own = add_places(data, key)
     page.goto(base + f"#species/{key}")
+    page.reload()
     page.wait_for_selector(".leaflet-container:visible", timeout=20000)
     page.wait_for_load_state("networkidle")
     page.add_style_tag(content=".wbody img, .wbody figure { display: none !important; }")   # pictures of the article: licences of their own
+    seen = page.evaluate("""[...document.querySelectorAll('img')].filter(i => i.checkVisibility() && i.src.includes('/api/thumb/')
+      && i.getBoundingClientRect().top < innerHeight).map(i => i.src)""")
+    assert seen and all(own in u for u in seen), f"photos of other authors visible: {seen}"
     shot("species-page")
     page.unroute_all(behavior="ignoreErrors")
     page.context.close()
@@ -139,7 +163,7 @@ def main() -> None:
                 data = copy(OWN / "data", tmp / lang)
                 only_named(data, lang)
                 base, server = serve(data, SOURCE="local", PHOTOS_DIR=str(OWN / "photos"))
-                own_photos(browser, base, lang, refs)
+                own_photos(browser, base, data, lang, refs)
                 server.should_exit = True
             credits = OUT / "CREDITS.md"
             head = credits.read_text(encoding="utf-8").split("\n## Reference photos")[0].rstrip()
