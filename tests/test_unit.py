@@ -546,6 +546,15 @@ def test_gpu_that_crashes_on_first_use_falls_back_to_cpu(monkeypatch):
         hardware.resolve.cache_clear()
 
 
+def test_gpu_failure_log_keeps_the_chip_name(monkeypatch, caplog):
+    """rocBLAS names the unsupported chip first, then lists dozens of files: the log keeps both ends (issue 8)."""
+    from taxonero import hardware
+    monkeypatch.setattr(hardware, "PROBE", "import sys; sys.stderr.write('rocBLAS error: Cannot read TensileLibrary.dat for GPU arch : gfx1103\\n'"
+                                           " + 'TensileLibrary_lazy_gfx900.dat\\n' * 60 + 'last line'); sys.exit(1)")
+    assert hardware._works("cuda") is False
+    assert "gfx1103" in caplog.text and "last line" in caplog.text and len(caplog.text) < 1500
+
+
 def test_full_precision_on_every_device():
     """Same results on GPU and CPU: no TF32, neither on the PyTorch side nor on the ONNX Runtime side."""
     import torch

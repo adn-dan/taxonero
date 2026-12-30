@@ -57,6 +57,11 @@ PROBE = "import sys, torch; x = torch.ones(64, 64, device=sys.argv[1]); print(fl
 PROBE_TIMEOUT = 300   # first launch: loading of the GPU libraries, sometimes kernel compilation
 
 
+def _both_ends(text: str, side: int = 400) -> str:
+    """Start and end of a long error: Python puts the reason last, rocBLAS (AMD) names the unsupported chip first."""
+    return text if len(text) <= 2 * side else f"{text[:side]} [...] {text[-side:]}"
+
+
 def _works(device: str) -> bool:
     """True if a small computation on this GPU gives the right result (64 × 64 × 64)."""
     try:
@@ -67,7 +72,7 @@ def _works(device: str) -> bool:
     if r.returncode == 0 and r.stdout.strip().endswith("262144.0"):
         return True
     log.warning("GPU %s detected but unusable (test computation: code %s), analysis on the CPU. %s",
-                device, r.returncode, r.stderr.strip()[-500:])
+                device, r.returncode, _both_ends(r.stderr.strip()))
     return False
 
 
