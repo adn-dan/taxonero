@@ -89,6 +89,11 @@ why. Models leave the GPU after 5 minutes without work (`MODELS_IDLE_MINUTES`). 
 On a CPU, the plant and insect detector only runs when no animal is found, which is three times faster. Change it in
 **Settings > Analysis > Compute**.
 
+**AMD graphics built into the processor**: AMD's library does not support most of them, and the analysis runs on the CPU. Present
+the chip as a close one in `.env`, then `docker compose up -d`: `HSA_OVERRIDE_GFX_VERSION=11.0.0` for gfx1103 (Radeon 740M, 780M),
+`10.3.0` for gfx1031 to gfx1036 (Radeon 680M). AMD does not officially support this. These small chips can be slower than the CPU:
+compare the time per photo, and keep `DEVICE=cpu` if it is lower.
+
 ## Test status
 
 | Install | Hardware | Status |
@@ -96,7 +101,7 @@ On a CPU, the plant and insect detector only runs when no animal is found, which
 | Docker, Linux x86 | CPU | tested |
 | Docker, Linux x86 | NVIDIA, `cuda13` | in use on TrueNAS SCALE with an RTX 3060 |
 | Docker, Linux x86 | NVIDIA `cuda12`, Intel `xpu` | untested |
-| Docker, Linux x86 | AMD, `rocm` | PyTorch loads in the image; untested on a card |
+| Docker, Linux x86 | AMD, `rocm` | reported working by a user on a Radeon 740M (Ryzen 5 8500G), with `HSA_OVERRIDE_GFX_VERSION=11.0.0`; other cards untested |
 | Docker, Linux ARM | CPU | untested |
 | Docker Desktop, macOS or Windows | CPU | untested |
 | Desktop, Linux x86 | CPU | tested |

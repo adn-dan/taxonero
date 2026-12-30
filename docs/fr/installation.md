@@ -89,6 +89,11 @@ mémoire du conteneur (8 Go par défaut). Les Mac Intel ne sont pas pris en char
 Sur processeur, le détecteur de plantes et d'insectes ne passe que si aucun animal n'est trouvé, ce qui est trois fois plus
 rapide. Ça se change dans **Paramètres > Analyse > Calcul**.
 
+**Puce graphique AMD intégrée au processeur** : la bibliothèque d'AMD n'en prend pas la plupart en charge, et l'analyse se fait sur
+le processeur. Fais passer la puce pour un modèle proche dans `.env`, puis `docker compose up -d` : `HSA_OVERRIDE_GFX_VERSION=11.0.0`
+pour gfx1103 (Radeon 740M, 780M), `10.3.0` pour gfx1031 à gfx1036 (Radeon 680M). AMD ne le prend pas officiellement en charge. Ces
+petites puces peuvent être plus lentes que le processeur : compare le temps par photo, et garde `DEVICE=cpu` s'il est plus bas.
+
 ## Ce qui a été testé
 
 | Installation | Matériel | État |
@@ -96,7 +101,7 @@ rapide. Ça se change dans **Paramètres > Analyse > Calcul**.
 | Docker, Linux x86 | processeur | testé |
 | Docker, Linux x86 | NVIDIA, `cuda13` | utilisé sur TrueNAS SCALE avec une RTX 3060 |
 | Docker, Linux x86 | NVIDIA `cuda12`, Intel `xpu` | non testé |
-| Docker, Linux x86 | AMD, `rocm` | PyTorch se charge dans l'image ; non testé sur une carte |
+| Docker, Linux x86 | AMD, `rocm` | fonctionne selon un utilisateur sur une Radeon 740M (Ryzen 5 8500G), avec `HSA_OVERRIDE_GFX_VERSION=11.0.0` ; autres cartes non testées |
 | Docker, Linux ARM | processeur | non testé |
 | Docker Desktop, macOS ou Windows | processeur | non testé |
 | Bureau, Linux x86 | processeur | testé |
