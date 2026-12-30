@@ -19,7 +19,8 @@ from pathlib import Path
 ROOT = Path(__file__).parent.parent
 OUT = ROOT / "docs" / "screenshots"
 OWN = ROOT / "data" / "dev" / "captures"
-VIEWER, SPECIES = "Erinaceus europaeus", "Vulpes vulpes"   # photo awaiting review shown in the viewer, species whose page is shown
+# Photo awaiting review shown in the viewer, photo with several subjects, species whose page is shown
+VIEWER, SUBJECTS, SPECIES = "Erinaceus europaeus", "Cyprinus rubrofuscus", "Vulpes vulpes"
 
 
 def copy(src: Path, folder: Path) -> Path:
@@ -114,10 +115,25 @@ def own_photos(browser, base: str, data: Path, lang: str, refs: set) -> None:
     page.wait_for_selector("#pfilters [data-f=all].on")
     page.wait_for_selector("#pgrid .tile img")
     shot("photos")
-    i = page.evaluate("name => P.assets.findIndex(a => a.detections?.some(d => d.candidates?.[0]?.accepted_name === name || d.candidates?.[0]?.name === name))", VIEWER)
-    assert i >= 0, f"no photo of {VIEWER}"
-    page.evaluate(f"openViewer(P.assets, {i})")
-    page.wait_for_selector("#viewer.on .cand")
+
+    def open_pending(name: str) -> None:
+        i, k = page.evaluate("""name => { const mine = d => d.status === 'pending' && d.candidates?.[0]?.name === name;
+          const i = P.assets.findIndex(a => a.detections?.some(mine)); return [i, i < 0 ? -1 : P.assets[i].detections.findIndex(mine)]; }""", name)
+        assert i >= 0, f"no photo of {name} awaiting review"
+        page.evaluate(f"openViewer(P.assets, {i})")
+        page.wait_for_selector("#viewer.on .cand")
+        page.evaluate(f"V.sel = {k}; drawBoxes(); drawInfo()")
+        page.wait_for_selector("#viewer.on .cand")
+
+    def confirm() -> None:   # for the next pages, on the copy
+        page.click("#viewer button:has-text('" + {"fr": "Valider", "en": "Confirm"}[lang] + "')")
+        page.wait_for_timeout(1500)
+        page.keyboard.press("Escape")
+        page.wait_for_selector("#viewer:not(.on)", state="attached")
+    open_pending(SUBJECTS)
+    shot("subjects")
+    confirm()
+    open_pending(VIEWER)
     shot("viewer")
     page.click(".cand >> nth=0")
     page.wait_for_selector("#compare.on .cmpimg.on", timeout=30000)
@@ -126,9 +142,7 @@ def own_photos(browser, base: str, data: Path, lang: str, refs: set) -> None:
     refs.update(page.evaluate("""[...document.querySelectorAll('#compare .cmpimg')].filter(b => b.getBoundingClientRect().top < innerHeight)
       .map(b => `${b.title} (${b.querySelector('img').alt})`)"""))
     page.keyboard.press("Escape")
-    page.click("#viewer button:has-text('" + {"fr": "Valider", "en": "Confirm"}[lang] + "')")   # for the next pages, on the copy
-    page.wait_for_timeout(1500)
-    page.keyboard.press("Escape")
+    confirm()
     page.goto(base + "#species")
     page.wait_for_selector("#v-species .frow")
     shot("species")
