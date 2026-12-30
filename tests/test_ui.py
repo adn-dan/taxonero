@@ -1865,7 +1865,7 @@ def test_choice_of_the_identification_model(page):
             c["active"] = c["id"] == state["active"]
             c["on_disk"] = c["id"] == "bioclip-2" or state["on_disk"]
             if c["id"] == HUGE:
-                c.update(ok=429, n=569)
+                c.update(ok=416, n=563)
             c["risks"] = advice.risks(classifiers.get(c["id"]), cpu, 4.0)
         m.update(advice=advice.recommend(cpu, 4.0), switch=state["switch"], outdated=state["outdated"], memory_limit_gb=4.0, speed={"median_s": 6.0})
         m["hardware"]["device"] = "cpu"
@@ -1886,7 +1886,7 @@ def test_choice_of_the_identification_model(page):
     card = page.locator("#classifiercard")
     assert card.locator("[data-active=bioclip-2]").is_visible() and card.locator("[data-classifier]").count() == 1
     text = card.inner_text()
-    assert "429" in text and "10 Go" in text and f"{classifiers.get(HUGE).download_gb:.1f}".replace(".", ",") in text
+    assert "416" in text and "10 Go" in text and f"{classifiers.get(HUGE).download_gb:.1f}".replace(".", ",") in text
     assert card.locator(".advbadge").count() == 1 and "Recommandé pour ton matériel" in card.locator(".setrow", has_text="BioCLIP 2 ").first.inner_text()
     _no_overflow(page)
     page.click(f"[data-classifier='{HUGE}']")

@@ -12,16 +12,16 @@ again by itself.
 | Download | ~4.5 GB | ~7.6 GB |
 | Time of the identification, on a CPU | 1 | about 2 times longer |
 | Memory, on a CPU | 6.3 GB | 8.1 GB |
-| Exact species | 416 (73.1 %) | 429 (75.4 %) |
-| Exact species, without checking the location | 334 (58.7 %) | 390 (68.5 %) |
-| Species proposed | 560, 109 wrong (19.5 %) | 521, 62 wrong (11.9 %) |
-| Confirmed automatically | 273, 19 wrong (7.0 %) | 271, 15 wrong (5.5 %) |
+| Exact species | 411 (73.0 %) | 416 (73.9 %) |
+| Exact species, without checking the location | 333 (59.1 %) | 371 (65.9 %) |
+| Species proposed | 531, 90 wrong (16.9 %) | 491, 58 wrong (11.8 %) |
+| Confirmed automatically | 258, 14 wrong (5.4 %) | 252, 7 wrong (2.8 %) |
 
-569 recent iNaturalist photos of 10 groups, whole application (`dev/evaluate_models.py`). They also served to choose the
-thresholds of BioCLIP 2.5, which may favour it a little. Its lead of 2.3 points may be due to chance (95 % interval: -0.9 to +5.5),
-but it clearly proposes fewer wrong species.
+563 recent iNaturalist photos of 10 groups that served for no setting, whole application (`dev/evaluate_models.py`). Both models
+find as many species: the gap of 0.9 points may be due to chance (95 % interval: -2.1 to +3.9). BioCLIP 2.5 Huge proposes fewer
+wrong ones, and leaves more photos at the genus or the family.
 
-**Take BioCLIP 2** unless you have memory to spare. For BioCLIP 2.5 Huge on a CPU, set `MEM_LIMIT=10g`: with 7 GB, a photo takes
+**Take BioCLIP 2** unless you have memory to spare and want fewer mistakes. For BioCLIP 2.5 Huge on a CPU, set `MEM_LIMIT=10g`: with 7 GB, a photo takes
 four times longer. It has not been tried on a GPU yet, so the 12 GB advised are provisional.
 
 <details>
@@ -29,22 +29,22 @@ four times longer. It has not been tried on a GPU yet, so the 12 GB advised are 
 
 | Group | Photos | BioCLIP 2 | BioCLIP 2.5 Huge |
 |---|---|---|---|
-| Birds | 65 | 52 | 54 |
-| Mammals | 40 | 33 | 32 |
-| Lizards and snakes | 83 | 61 | 62 |
-| Turtles | 32 | 27 | 27 |
-| Amphibians | 58 | 48 | 47 |
-| Bony fish | 83 | 50 | 54 |
-| Insects | 79 | 68 | 66 |
-| Arachnids | 30 | 26 | 24 |
-| Plants | 64 | 37 | 44 |
-| Fungi | 35 | 14 | 19 |
+| Birds | 63 | 54 | 56 |
+| Mammals | 39 | 33 | 34 |
+| Lizards and snakes | 85 | 66 | 64 |
+| Turtles | 32 | 25 | 23 |
+| Amphibians | 56 | 40 | 40 |
+| Bony fish | 84 | 50 | 53 |
+| Insects | 77 | 62 | 66 |
+| Arachnids | 29 | 24 | 23 |
+| Plants | 64 | 36 | 36 |
+| Fungi | 34 | 21 | 21 |
 
 With so few photos per group, most of these differences may be due to chance.
 
 </details>
 
-The figures published with 0.7.0 are withdrawn: the location check was wrong (fixed in 0.7.2).
+These figures replace those of 0.7.0, distorted by a fault of the location check (fixed in 0.7.2). Same photos, same settings.
 
 More about BioCLIP 2.5 Huge:
 

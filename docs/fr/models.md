@@ -12,16 +12,16 @@ rien tout seul.
 | Téléchargement | ~4,5 Go | ~7,6 Go |
 | Temps de l'identification, sur processeur | 1 | environ 2 fois plus long |
 | Mémoire, sur processeur | 6,3 Go | 8,1 Go |
-| Espèce exacte | 416 (73,1 %) | 429 (75,4 %) |
-| Espèce exacte, sans vérifier le lieu | 334 (58,7 %) | 390 (68,5 %) |
-| Espèces proposées | 560, dont 109 fausses (19,5 %) | 521, dont 62 fausses (11,9 %) |
-| Validées automatiquement | 273, dont 19 fausses (7,0 %) | 271, dont 15 fausses (5,5 %) |
+| Espèce exacte | 411 (73,0 %) | 416 (73,9 %) |
+| Espèce exacte, sans vérifier le lieu | 333 (59,1 %) | 371 (65,9 %) |
+| Espèces proposées | 531, dont 90 fausses (16,9 %) | 491, dont 58 fausses (11,8 %) |
+| Validées automatiquement | 258, dont 14 fausses (5,4 %) | 252, dont 7 fausses (2,8 %) |
 
-569 photos iNaturalist récentes de 10 groupes, application entière (`dev/evaluate_models.py`). Elles ont aussi servi à choisir
-les seuils de BioCLIP 2.5, ce qui peut l'avantager un peu. Son avance de 2,3 points peut être due au hasard (intervalle à 95 % : -0,9
-à +5,5), mais il propose nettement moins d'espèces fausses.
+563 photos iNaturalist récentes de 10 groupes, qui n'ont servi à aucun réglage, application entière (`dev/evaluate_models.py`). Les
+deux modèles trouvent autant d'espèces : l'écart de 0,9 point peut être dû au hasard (intervalle à 95 % : -2,1 à +3,9). BioCLIP 2.5
+Huge en propose moins de fausses, et laisse plus de photos au genre ou à la famille.
 
-**Prends BioCLIP 2**, sauf si tu as de la mémoire à revendre. Pour BioCLIP 2.5 Huge sur processeur, mets `MEM_LIMIT=10g` : avec 7 Go,
+**Prends BioCLIP 2**, sauf si tu as de la mémoire à revendre et veux moins d'erreurs. Pour BioCLIP 2.5 Huge sur processeur, mets `MEM_LIMIT=10g` : avec 7 Go,
 une photo prend quatre fois plus de temps. Il n'a pas encore été essayé sur carte graphique, les 12 Go conseillés sont donc
 provisoires.
 
@@ -30,22 +30,23 @@ provisoires.
 
 | Groupe | Photos | BioCLIP 2 | BioCLIP 2.5 Huge |
 |---|---|---|---|
-| Oiseaux | 65 | 52 | 54 |
-| Mammifères | 40 | 33 | 32 |
-| Lézards et serpents | 83 | 61 | 62 |
-| Tortues | 32 | 27 | 27 |
-| Amphibiens | 58 | 48 | 47 |
-| Poissons osseux | 83 | 50 | 54 |
-| Insectes | 79 | 68 | 66 |
-| Arachnides | 30 | 26 | 24 |
-| Plantes | 64 | 37 | 44 |
-| Champignons | 35 | 14 | 19 |
+| Oiseaux | 63 | 54 | 56 |
+| Mammifères | 39 | 33 | 34 |
+| Lézards et serpents | 85 | 66 | 64 |
+| Tortues | 32 | 25 | 23 |
+| Amphibiens | 56 | 40 | 40 |
+| Poissons osseux | 84 | 50 | 53 |
+| Insectes | 77 | 62 | 66 |
+| Arachnides | 29 | 24 | 23 |
+| Plantes | 64 | 36 | 36 |
+| Champignons | 34 | 21 | 21 |
 
 Avec si peu de photos par groupe, la plupart de ces écarts peuvent être dus au hasard.
 
 </details>
 
-Les chiffres publiés avec la 0.7.0 sont retirés : la vérification du lieu était fausse (corrigée dans la 0.7.2).
+Ces chiffres remplacent ceux de la 0.7.0, faussés par un défaut de la vérification du lieu (corrigé dans la 0.7.2). Mêmes photos,
+mêmes réglages.
 
 Plus de détails sur BioCLIP 2.5 Huge :
 
