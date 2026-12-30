@@ -67,6 +67,8 @@ A GPU is recommended, not required: count about 6 s per photo on a laptop CPU.
   [can be undone](docs/en/limitations.md#safety).
 - The AI makes mistakes, more often on spiders, fish and fungi. Do not rely on it to eat a mushroom or handle an animal.
 - A personal project, tested with the hardware at hand. [Feedback is welcome](https://github.com/adn-dan/taxonero/issues).
+- With BioCLIP 2.5 Huge, the optional model, Taxonero uses its own list of 70,872 additional species names, published on Hugging Face:
+  [adn-dan/taxonero-species](https://huggingface.co/datasets/adn-dan/taxonero-species).
 
 Inspired by [Specio](https://specio.life). Not affiliated with Immich.
 

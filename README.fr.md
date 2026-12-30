@@ -68,6 +68,8 @@ Une carte graphique est conseillée, pas obligatoire : compte environ 6 s par ph
 - L'IA se trompe, plus souvent sur les araignées, les poissons et les champignons. Ne t'y fie pas pour manger un champignon ou
   manipuler un animal.
 - Projet personnel, testé avec le matériel que j'ai. [Les retours sont bienvenus](https://github.com/adn-dan/taxonero/issues).
+- Avec BioCLIP 2.5 Huge, le modèle en option, Taxonero utilise sa propre liste de 70 872 noms d'espèces supplémentaires, publiée sur
+  Hugging Face : [adn-dan/taxonero-species](https://huggingface.co/datasets/adn-dan/taxonero-species).
 
 Inspiré de [Specio](https://specio.life). Sans lien avec Immich.
 
